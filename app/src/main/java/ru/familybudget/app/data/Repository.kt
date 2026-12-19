@@ -1,0 +1,748 @@
+package ru.familybudget.app.data
+
+import androidx.room.withTransaction
+import ru.familybudget.core.balance.Balances
+import ru.familybudget.core.category.Taxonomy
+import ru.familybudget.core.importing.CategorySuggest
+import ru.familybudget.core.importing.CounterLink
+import ru.familybudget.core.importing.DraftDisposition
+import ru.familybudget.core.importing.DraftLine
+import ru.familybudget.core.importing.ExistingOpRef
+import ru.familybudget.core.importing.ImportPipeline
+import ru.familybudget.core.model.Account
+import ru.familybudget.core.model.Credit
+import ru.familybudget.core.model.CapitalGroup
+import ru.familybudget.core.model.Category
+import ru.familybudget.core.model.CategoryKind
+import ru.familybudget.core.model.Frequency
+import ru.familybudget.core.model.OperationSource
+import ru.familybudget.core.model.OperationStatus
+import ru.familybudget.core.model.OperationType
+import ru.familybudget.core.model.PlannedPayment
+import ru.familybudget.core.model.RuleKind
+import ru.familybudget.core.model.TransferDirection
+import ru.familybudget.core.money.Kopecks
+import ru.familybudget.core.money.formatRub
+import ru.familybudget.core.recurrence.Recurrence
+import ru.familybudget.core.text.Ru
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.temporal.ChronoUnit
+import javax.inject.Inject
+import javax.inject.Singleton
+
+data class DueNotice(
+    val occurrenceId: String?,
+    val title: String,
+    val body: String,
+    val auto: Boolean,
+)
+
+data class AutomationResult(
+    val notices: List<DueNotice>,
+    val propertyStale: Boolean,
+)
+
+data class BackupData(
+    val version: Int = 3,
+    val createdAt: Long,
+    val meta: MetaEntity?,
+    val members: List<MemberEntity>,
+    val accounts: List<AccountEntity>,
+    val categories: List<CategoryEntity>,
+    val operations: List<OperationEntity>,
+    val limits: List<LimitEntity>,
+    val snapshots: List<SnapshotEntity>,
+    val lines: List<SnapshotLineEntity>,
+    val planned: List<PlannedEntity>,
+    val occurrences: List<OccurrenceEntity>,
+    val rules: List<RuleEntity>,
+    val excluded: List<ExcludedEntity>,
+    val credits: List<CreditEntity>,
+    val attachments: List<AttachmentEntity>,
+)
+
+@Singleton
+class BudgetRepository @Inject constructor(
+    private val db: AppDatabase,
+    private val dao: BudgetDao,
+    private val sync: CloudSync,
+) {
+    suspend fun seedIfEmpty() {
+        if (dao.categoryCount() == 0) {
+            val now = Ids.SEED_TS
+            db.withTransaction {
+                dao.insertMeta(MetaEntity(1, Ids.HOUSEHOLD, "Семейный бюджет", now))
+                dao.insertMembers(
+                    listOf(MemberEntity(Ids.OWNER, Ids.HOUSEHOLD, "Я", "OWNER", 0xFF1B6B42, now, false)),
+                )
+                dao.insertCategories(Taxonomy.categories.map { it.toEntity(now) })
+                dao.insertAccounts(defaultAccounts(now))
+            }
+        }
+        ensureTaxonomy()
+        ensureOccurrences()
+    }
+
+    suspend fun ensureTaxonomy() {
+        val present = dao.categoriesAll().map { it.id }.toSet()
+        val missing = Taxonomy.categories.filter { it.id !in present }
+        if (missing.isEmpty()) return
+        val stamp = now()
+        dao.insertCategories(missing.map { it.toEntity(stamp) })
+    }
+
+    suspend fun saveManual(
+        id: String?,
+        type: OperationType,
+        amount: Long,
+        direction: TransferDirection?,
+        categoryId: String?,
+        accountId: String,
+        toAccountId: String?,
+        memberId: String?,
+        date: LocalDate,
+        comment: String,
+        recordedAt: java.time.LocalDateTime = java.time.LocalDateTime.of(date, java.time.LocalTime.now()),
+        creditId: String? = null,
+        principalKopecks: Long? = null,
+    ): String {
+        val account = dao.account(accountId)
+        if (account != null && date.isBefore(LocalDate.parse(account.openingDate))) {
+            val moved = account.copy(openingDate = date.toString(), updatedAt = now())
+            dao.insertAccounts(listOf(moved))
+            sync.pushAccount(moved)
+        }
+        val existing = id?.let { dao.operation(it) }
+        val newId = id ?: Ids.new()
+        val entity = OperationEntity(
+            id = newId,
+            householdId = dao.meta()?.householdId ?: Ids.HOUSEHOLD,
+            type = type.name,
+            amountKopecks = amount,
+            direction = direction?.name,
+            categoryId = categoryId,
+            accountId = accountId,
+            toAccountId = toAccountId,
+            memberId = memberId,
+            date = date.toString(),
+            comment = comment.trim(),
+            source = existing?.source ?: OperationSource.MANUAL.name,
+            status = OperationStatus.POSTED.name,
+            fingerprint = existing?.fingerprint,
+            altFingerprint = existing?.altFingerprint,
+            plannedOccurrenceId = existing?.plannedOccurrenceId,
+            recordedAt = recordedAt.toEpochMillis(),
+            updatedAt = now(),
+            deleted = false,
+            linkedOperationId = existing?.linkedOperationId,
+            creditId = creditId ?: existing?.creditId,
+            principalKopecks = principalKopecks ?: existing?.principalKopecks,
+        )
+        dao.insertOperation(entity)
+        Ids.lastSavedId = newId
+        if (type == OperationType.CAPITAL) touchValuation(accountId, date)
+        sync.pushOperation(entity)
+        return newId
+    }
+
+    suspend fun deleteOperation(id: String) {
+        val op = dao.operation(id) ?: return
+        markOperationDeleted(op, true)
+        op.linkedOperationId?.let { linked -> dao.operation(linked)?.let { markOperationDeleted(it, true) } }
+    }
+
+    suspend fun restoreOperation(id: String) {
+        val op = dao.operation(id) ?: return
+        markOperationDeleted(op, false)
+        op.linkedOperationId?.let { linked -> dao.operation(linked)?.let { markOperationDeleted(it, false) } }
+    }
+
+    private suspend fun markOperationDeleted(op: OperationEntity, deleted: Boolean) {
+        val updated = op.copy(deleted = deleted, updatedAt = now())
+        dao.insertOperation(updated)
+        if (deleted && op.plannedOccurrenceId != null) {
+            val occ = dao.occurrence(op.plannedOccurrenceId)
+            if (occ != null) {
+                val reset = occ.copy(status = "pending", operationId = null, amountKopecks = null, updatedAt = now())
+                dao.insertOccurrences(listOf(reset))
+                sync.pushOccurrence(reset)
+            }
+        }
+        dao.attachmentsEvery().filter { it.operationId == op.id }.forEach { row ->
+            dao.insertAttachment(row.copy(deleted = deleted, updatedAt = now()))
+        }
+        sync.pushOperation(updated)
+    }
+
+    suspend fun setLimit(categoryId: String, month: YearMonth, kopecks: Long) {
+        val hid = dao.meta()?.householdId ?: Ids.HOUSEHOLD
+        val entity = LimitEntity(
+            id = "${categoryId}_$month",
+            householdId = hid,
+            categoryId = categoryId,
+            yearMonth = month.toString(),
+            limitKopecks = kopecks,
+            updatedAt = now(),
+            deleted = kopecks <= 0,
+        )
+        dao.insertLimit(entity)
+        sync.pushLimit(entity)
+    }
+
+    suspend fun copyLimits(from: YearMonth, to: YearMonth) {
+        val hid = dao.meta()?.householdId ?: Ids.HOUSEHOLD
+        val stamp = now()
+        val saved = dao.limitsFor(from.toString()).map { item ->
+            LimitEntity("${item.categoryId}_$to", hid, item.categoryId, to.toString(), item.limitKopecks, stamp, false)
+        }
+        saved.forEach { dao.insertLimit(it) }
+        saved.forEach { sync.pushLimit(it) }
+    }
+
+    suspend fun saveAccount(account: Account) {
+        val hid = dao.meta()?.householdId ?: Ids.HOUSEHOLD
+        val previous = dao.account(account.id)
+        val entity = AccountEntity(
+            id = account.id.ifBlank { Ids.new() },
+            householdId = hid,
+            name = account.name.trim(),
+            groupName = account.group.name,
+            bank = account.bank,
+            mask = account.mask?.filter { it.isDigit() }?.takeLast(4)?.ifBlank { null },
+            currency = account.currency.ifBlank { "RUB" },
+            openingBalanceKopecks = account.openingBalanceKopecks,
+            openingDate = account.openingDate.toString(),
+            valuationDate = account.valuationDate?.toString() ?: previous?.valuationDate,
+            archived = account.archived,
+            updatedAt = now(),
+            deleted = false,
+            showOnExpenses = account.showOnExpenses,
+            sort = account.sort,
+        )
+        dao.insertAccounts(listOf(entity))
+        sync.pushAccount(entity)
+    }
+
+    suspend fun saveCategory(category: Category) {
+        val hid = dao.meta()?.householdId ?: Ids.HOUSEHOLD
+        val entity = CategoryEntity(
+            id = category.id.ifBlank { Ids.new() },
+            householdId = hid,
+            name = category.name.trim(),
+            kind = category.kind.name,
+            groupName = category.groupName,
+            icon = category.icon,
+            color = category.color,
+            container = category.container,
+            archived = category.archived,
+            sort = category.sort,
+            updatedAt = now(),
+            deleted = false,
+        )
+        dao.insertCategories(listOf(entity))
+        sync.pushCategory(entity)
+    }
+
+    suspend fun saveSnapshot(date: LocalDate, lines: Map<String, Long>, note: String) {
+        val hid = dao.meta()?.householdId ?: Ids.HOUSEHOLD
+        val id = date.toString()
+        val entity = SnapshotEntity(id, hid, date.toString(), note, now(), false)
+        db.withTransaction {
+            dao.insertSnapshot(entity)
+            dao.deleteLines(id)
+            dao.insertLines(lines.map { SnapshotLineEntity(id, it.key, it.value) })
+            lines.keys.forEach { accountId ->
+                val account = dao.account(accountId) ?: return@forEach
+                if (account.groupName == CapitalGroup.PROPERTY.name) {
+                    val touched = account.copy(valuationDate = date.toString(), updatedAt = now())
+                    dao.insertAccounts(listOf(touched))
+                    sync.pushAccount(touched)
+                }
+            }
+        }
+        sync.pushSnapshot(entity, lines)
+    }
+
+    suspend fun savePlanned(payment: PlannedPayment) {
+        val hid = dao.meta()?.householdId ?: Ids.HOUSEHOLD
+        val id = payment.id.ifBlank { Ids.new() }
+        val entity = PlannedEntity(
+            id, hid, payment.categoryId, payment.amountKopecks, payment.frequency.name, payment.accountId,
+            payment.start.toString(), payment.end?.toString(), payment.comment.trim(), payment.autoPost,
+            payment.mandatory, payment.memberId, now(), false,
+        )
+        db.withTransaction {
+            dao.insertPlanned(entity)
+            dao.deletePending(id)
+        }
+        sync.pushPlanned(entity)
+        ensureOccurrences()
+    }
+
+    suspend fun deletePlanned(id: String) {
+        val entity = dao.planned(id) ?: return
+        val updated = entity.copy(deleted = true, updatedAt = now())
+        db.withTransaction {
+            dao.insertPlanned(updated)
+            dao.deletePending(id)
+        }
+        sync.pushPlanned(updated)
+    }
+
+    suspend fun confirmOccurrence(id: String, amount: Long?) {
+        val occ = dao.occurrence(id) ?: return
+        if (occ.status == "posted") return
+        val planned = dao.planned(occ.plannedPaymentId) ?: return
+        val category = dao.category(planned.categoryId)
+        val type = if (category?.kind == CategoryKind.INCOME.name) OperationType.INCOME else OperationType.EXPENSE
+        val value = amount ?: planned.amountKopecks
+        val op = OperationEntity(
+            id = Ids.new(),
+            householdId = planned.householdId,
+            type = type.name,
+            amountKopecks = value,
+            direction = null,
+            categoryId = planned.categoryId,
+            accountId = planned.accountId,
+            toAccountId = null,
+            memberId = planned.memberId,
+            date = occ.due,
+            comment = planned.comment,
+            source = OperationSource.PLANNED.name,
+            status = OperationStatus.POSTED.name,
+            fingerprint = "planned:${occ.id}",
+            altFingerprint = null,
+            plannedOccurrenceId = occ.id,
+            recordedAt = java.time.LocalDate.parse(occ.due).atTime(12, 0).toEpochMillis(),
+            updatedAt = now(),
+            deleted = false,
+        )
+        val updated = occ.copy(status = "posted", amountKopecks = value, operationId = op.id, notified = true, updatedAt = now())
+        db.withTransaction {
+            dao.insertOperation(op)
+            dao.insertOccurrences(listOf(updated))
+        }
+        sync.pushOperation(op)
+        sync.pushOccurrence(updated)
+    }
+
+    suspend fun skipOccurrence(id: String) {
+        val occ = dao.occurrence(id) ?: return
+        val updated = occ.copy(status = "skipped", notified = true, updatedAt = now())
+        dao.insertOccurrences(listOf(updated))
+        sync.pushOccurrence(updated)
+    }
+
+    suspend fun ensureOccurrences(today: LocalDate = LocalDate.now()) {
+        val horizon = today.plusMonths(14)
+        val created = mutableListOf<OccurrenceEntity>()
+        dao.plannedAll().forEach { payment ->
+            val start = LocalDate.parse(payment.start)
+            val end = payment.end?.let(LocalDate::parse)
+            val until = if (end != null && end.isBefore(horizon)) end else horizon
+            val have = dao.occurrencesOf(payment.id).map { it.due }.toSet()
+            val freq = runCatching { enumValueOf<Frequency>(payment.frequency) }.getOrDefault(Frequency.MONTHLY)
+            Recurrence.occurrences(start, end, freq, start, until)
+                .filter { it.toString() !in have }
+                .forEach { date ->
+                    created += OccurrenceEntity(Ids.new(), payment.id, date.toString(), "pending", null, null, false, now())
+                }
+        }
+        if (created.isNotEmpty()) {
+            dao.insertOccurrences(created)
+            created.forEach { sync.pushOccurrence(it) }
+        }
+    }
+
+    suspend fun runAutomations(today: LocalDate): AutomationResult {
+        ensureOccurrences(today)
+        val notices = mutableListOf<DueNotice>()
+        val planned = dao.plannedAll().associateBy { it.id }
+        val due = mutableListOf<OccurrenceEntity>()
+        for (payment in planned.values) {
+            dao.occurrencesOf(payment.id).forEach { occ ->
+                if (occ.status == "pending" && occ.due <= today.toString()) due += occ
+            }
+        }
+        due.forEach { occ ->
+            val payment = planned[occ.plannedPaymentId] ?: return@forEach
+            val category = dao.category(payment.categoryId)?.name ?: "Платёж"
+            val amount = Kopecks(payment.amountKopecks).formatRub()
+            if (payment.autoPost) {
+                confirmOccurrence(occ.id, null)
+                notices += DueNotice(occ.id, "Платёж проведён", "$category · $amount", true)
+            } else if (!occ.notified) {
+                notices += DueNotice(occ.id, "Плановый платёж", "$category · $amount. Подтвердите или измените сумму.", false)
+                val marked = occ.copy(notified = true, updatedAt = now())
+                dao.insertOccurrences(listOf(marked))
+                sync.pushOccurrence(marked)
+            }
+        }
+        val stale = dao.accounts().any { account ->
+            account.groupName == CapitalGroup.PROPERTY.name && !account.archived && !account.deleted &&
+                (account.valuationDate == null || ChronoUnit.DAYS.between(LocalDate.parse(account.valuationDate), today) >= 90)
+        }
+        return AutomationResult(notices, stale)
+    }
+
+    suspend fun existingRefs(): List<ExistingOpRef> = dao.operations().map {
+        ExistingOpRef(
+            it.id, it.fingerprint, it.altFingerprint, it.type.lowercase(),
+            LocalDate.parse(it.date), it.amountKopecks, it.toAccountId, it.direction?.lowercase(),
+        )
+    }
+
+    suspend fun commitImport(lines: List<DraftLine>, links: List<CounterLink>, learnKeys: Set<String>) {
+        val hid = dao.meta()?.householdId ?: Ids.HOUSEHOLD
+        val stamp = now()
+        val accounts = dao.accounts().toMutableList()
+        val pushedOps = mutableListOf<OperationEntity>()
+        val pushedAccounts = mutableListOf<AccountEntity>()
+        val pushedRules = mutableListOf<RuleEntity>()
+        val pushedOcc = mutableListOf<OccurrenceEntity>()
+
+        suspend fun ensure(bank: String, mask: String?): String {
+            if (!mask.isNullOrBlank()) {
+                accounts.firstOrNull { it.bank == bank && it.mask == mask && !it.deleted && !it.archived }?.let { return it.id }
+                val blank = accounts.filter { it.bank == bank && it.mask.isNullOrBlank() && !it.deleted && !it.archived }
+                if (blank.size == 1) {
+                    val updated = blank.first().copy(mask = mask, updatedAt = stamp)
+                    dao.insertAccounts(listOf(updated))
+                    accounts.removeAll { it.id == updated.id }
+                    accounts.add(updated)
+                    pushedAccounts.add(updated)
+                    return updated.id
+                }
+            }
+            val id = Ids.new()
+            val entity = AccountEntity(
+                id, hid, ImportPipeline.title(bank, mask ?: "0000"), CapitalGroup.ACCOUNTS.name, bank, mask,
+                "RUB", 0, Ru.earliestDay().toString(), null, false, stamp, false,
+            )
+            dao.insertAccounts(listOf(entity))
+            accounts.add(entity)
+            pushedAccounts.add(entity)
+            return id
+        }
+
+        db.withTransaction {
+            lines.forEach { line ->
+                if (line.disposition != DraftDisposition.POST &&
+                    line.disposition != DraftDisposition.REVIEW &&
+                    line.disposition != DraftDisposition.TRANSFER
+                ) return@forEach
+                val accountId = ensure(line.bank, line.mask)
+                val counterId = if (line.counterMask != null) ensure(line.counterBank ?: line.bank, line.counterMask) else null
+                val op = OperationEntity(
+                    id = Ids.new(),
+                    householdId = hid,
+                    type = line.type.name,
+                    amountKopecks = line.amountKopecks,
+                    direction = line.direction?.name,
+                    categoryId = line.categoryId,
+                    accountId = accountId,
+                    toAccountId = counterId,
+                    memberId = null,
+                    date = line.date.toString(),
+                    comment = line.description,
+                    source = OperationSource.IMPORT.name,
+                    status = if (line.disposition == DraftDisposition.REVIEW) OperationStatus.REVIEW.name else OperationStatus.POSTED.name,
+                    fingerprint = line.fingerprint,
+                    altFingerprint = line.altFingerprint,
+                    plannedOccurrenceId = line.plannedOccurrenceId,
+                    recordedAt = line.date.atTime(12, 0).toEpochMillis(),
+                    updatedAt = stamp,
+                    deleted = false,
+                )
+                dao.insertOperation(op)
+                pushedOps.add(op)
+                val plannedId = line.plannedOccurrenceId
+                if (plannedId != null) {
+                    val occ = dao.occurrence(plannedId)
+                    if (occ != null && occ.status != "posted") {
+                        val updated = occ.copy(status = "posted", operationId = op.id, amountKopecks = line.amountKopecks, notified = true, updatedAt = stamp)
+                        dao.insertOccurrences(listOf(updated))
+                        pushedOcc.add(updated)
+                    }
+                }
+                val learned = line.categoryId
+                if (line.key in learnKeys && learned != null) {
+                    pushedRules += remember(hid, line, learned, stamp)
+                }
+            }
+            links.forEach { link ->
+                val op = dao.operation(link.existingOperationId) ?: return@forEach
+                val counterId = ensure(link.counterBank, link.counterMask)
+                val updated = if (link.counterIsDestination) {
+                    op.copy(toAccountId = counterId, direction = null, altFingerprint = link.altFingerprint, updatedAt = stamp)
+                } else {
+                    op.copy(
+                        accountId = counterId,
+                        toAccountId = op.accountId,
+                        direction = null,
+                        altFingerprint = link.altFingerprint,
+                        updatedAt = stamp,
+                    )
+                }
+                dao.insertOperation(updated)
+                pushedOps.add(updated)
+            }
+        }
+        pushedAccounts.forEach { sync.pushAccount(it) }
+        pushedOps.forEach { sync.pushOperation(it) }
+        pushedRules.forEach { sync.pushRule(it) }
+        pushedOcc.forEach { sync.pushOccurrence(it) }
+    }
+
+    suspend fun setExclusion(bank: String, mask: String, title: String, excluded: Boolean) {
+        val hid = dao.meta()?.householdId ?: Ids.HOUSEHOLD
+        val entity = ExcludedEntity("$bank:$mask", hid, bank, mask, title, now(), deleted = !excluded)
+        dao.insertExcluded(entity)
+        sync.pushExcluded(entity)
+    }
+
+    suspend fun resolveReview(operationId: String, categoryId: String?, transferTo: String?, learn: Boolean) {
+        val op = dao.operation(operationId) ?: return
+        val updated = if (transferTo != null) {
+            op.copy(type = OperationType.TRANSFER.name, toAccountId = transferTo, categoryId = null, status = OperationStatus.POSTED.name, direction = null, updatedAt = now())
+        } else {
+            op.copy(categoryId = categoryId, status = OperationStatus.POSTED.name, updatedAt = now())
+        }
+        dao.insertOperation(updated)
+        sync.pushOperation(updated)
+        val learnedCategory = categoryId
+        if (learn && learnedCategory != null) {
+            val line = DraftLine(
+                key = op.fingerprint ?: op.id,
+                disposition = DraftDisposition.POST,
+                fingerprint = op.fingerprint ?: op.id,
+                altFingerprint = null,
+                date = LocalDate.parse(op.date),
+                amountKopecks = op.amountKopecks,
+                type = OperationType.EXPENSE,
+                direction = null,
+                description = op.comment,
+                categoryId = categoryId,
+                suggestionReason = null,
+                bank = "",
+                mask = null,
+                counterBank = null,
+                counterMask = null,
+                currency = "RUB",
+                plannedOccurrenceId = null,
+                fileName = "",
+                mcc = null,
+                bankCategory = null,
+            )
+            remember(op.householdId, line, learnedCategory, now()).forEach { sync.pushRule(it) }
+        }
+    }
+
+    suspend fun renameHousehold(name: String) {
+        val meta = dao.meta() ?: return
+        val updated = meta.copy(householdName = name.trim().ifBlank { meta.householdName }, updatedAt = now())
+        dao.insertMeta(updated)
+        sync.pushMeta(updated)
+    }
+
+    suspend fun renameMember(id: String, name: String) {
+        val member = dao.members().firstOrNull { it.id == id } ?: return
+        val updated = member.copy(displayName = name.trim().ifBlank { member.displayName }, updatedAt = now())
+        dao.insertMembers(listOf(updated))
+        sync.pushMember(updated)
+    }
+
+    fun derivedBalance(accountId: String, asOf: LocalDate, ledger: Ledger): Long =
+        Balances.balanceAt(accountId, asOf, ledger.accounts, ledger.snapshots, ledger.operations)
+
+    private suspend fun remember(hid: String, line: DraftLine, categoryId: String, stamp: Long): List<RuleEntity> {
+        val saved = mutableListOf<RuleEntity>()
+        val mcc = line.mcc
+        if (!mcc.isNullOrBlank()) {
+            val rule = RuleEntity("mcc:$mcc", hid, RuleKind.MCC.name, mcc, categoryId, stamp, false)
+            dao.insertRule(rule)
+            saved += rule
+        }
+        val pattern = CategorySuggest.rulePattern(line.description)
+        if (pattern != null) {
+            val rule = RuleEntity("mer:$pattern", hid, RuleKind.MERCHANT.name, pattern, categoryId, stamp, false)
+            dao.insertRule(rule)
+            saved += rule
+        }
+        val bankCategory = line.bankCategory
+        if (!bankCategory.isNullOrBlank()) {
+            val rule = RuleEntity("bank:$bankCategory", hid, RuleKind.BANK_CATEGORY.name, bankCategory, categoryId, stamp, false)
+            dao.insertRule(rule)
+            saved += rule
+        }
+        return saved
+    }
+
+    suspend fun saveInvestmentWithdrawal(
+        id: String?,
+        amount: Long,
+        investmentAccountId: String,
+        targetAccountId: String,
+        memberId: String?,
+        date: LocalDate,
+        comment: String,
+        recordedAt: java.time.LocalDateTime,
+    ): String {
+        val existing = id?.let { dao.operation(it) }
+        val incomeId = id ?: Ids.new()
+        val capitalId = existing?.linkedOperationId ?: Ids.new()
+        val hid = dao.meta()?.householdId ?: Ids.HOUSEHOLD
+        val stamp = now()
+        val millis = recordedAt.toEpochMillis()
+        val income = OperationEntity(
+            incomeId, hid, OperationType.INCOME.name, amount, null, Taxonomy.INVEST_WITHDRAW, targetAccountId, null, memberId,
+            date.toString(), comment.trim(), existing?.source ?: OperationSource.MANUAL.name, OperationStatus.POSTED.name,
+            existing?.fingerprint, existing?.altFingerprint, existing?.plannedOccurrenceId, millis, stamp, false, capitalId, null, null,
+        )
+        val capital = OperationEntity(
+            capitalId, hid, OperationType.CAPITAL.name, amount, TransferDirection.OUT.name, null, investmentAccountId, null, memberId,
+            date.toString(), "Вывод с инвест.счета", OperationSource.MANUAL.name, OperationStatus.POSTED.name,
+            null, null, null, millis, stamp, false, incomeId, null, null,
+        )
+        dao.insertOperation(income)
+        dao.insertOperation(capital)
+        Ids.lastSavedId = incomeId
+        sync.pushOperation(income)
+        sync.pushOperation(capital)
+        return incomeId
+    }
+
+    suspend fun moveOperationDate(id: String, date: LocalDate) {
+        val op = dao.operation(id) ?: return
+        val time = op.recordedAt.toLocalDateTime(LocalDate.parse(op.date)).toLocalTime()
+        val moved = op.copy(date = date.toString(), recordedAt = java.time.LocalDateTime.of(date, time).toEpochMillis(), updatedAt = now())
+        dao.insertOperation(moved)
+        sync.pushOperation(moved)
+        op.linkedOperationId?.let { linkedId ->
+            dao.operation(linkedId)?.let { linked ->
+                val linkedMoved = linked.copy(date = date.toString(), recordedAt = moved.recordedAt, updatedAt = now())
+                dao.insertOperation(linkedMoved)
+                sync.pushOperation(linkedMoved)
+            }
+        }
+    }
+
+    suspend fun setShowOnExpenses(accountId: String, show: Boolean) {
+        val account = dao.account(accountId) ?: return
+        val updated = account.copy(showOnExpenses = show, updatedAt = now())
+        dao.insertAccounts(listOf(updated))
+        sync.pushAccount(updated)
+    }
+
+    suspend fun saveCredit(credit: Credit, receiveNow: Boolean): String {
+        val hid = dao.meta()?.householdId ?: Ids.HOUSEHOLD
+        val id = credit.id.ifBlank { Ids.new() }
+        val fresh = dao.credit(id) == null
+        val entity = CreditEntity(
+            id, hid, credit.name.trim(), credit.accountId, credit.principalKopecks, credit.annualRateBp,
+            credit.startDate.toString(), credit.termMonths, credit.paymentKopecks, credit.paymentDay.coerceIn(1, 28),
+            credit.comment.trim(), credit.closed, now(), false,
+        )
+        dao.insertCredit(entity)
+        if (fresh && receiveNow) {
+            saveManual(
+                null, OperationType.INCOME, credit.principalKopecks, null, Taxonomy.CREDIT_INCOME, credit.accountId, null, null,
+                credit.startDate, credit.name, java.time.LocalDateTime.of(credit.startDate, java.time.LocalTime.NOON), id, credit.principalKopecks,
+            )
+        }
+        return id
+    }
+
+    suspend fun deleteCredit(id: String) {
+        val entity = dao.credit(id) ?: return
+        dao.insertCredit(entity.copy(deleted = true, updatedAt = now()))
+    }
+
+    suspend fun saveCreditPayment(creditId: String, amount: Long, principalPart: Long, accountId: String, date: LocalDate, comment: String): String =
+        saveManual(
+            null, OperationType.EXPENSE, amount, null, Taxonomy.CREDIT_PAYMENT, accountId, null, null, date, comment,
+            java.time.LocalDateTime.of(date, java.time.LocalTime.now()), creditId, principalPart.coerceIn(0, amount),
+        )
+
+    suspend fun addAttachment(operationId: String, path: String): String {
+        val hid = dao.meta()?.householdId ?: Ids.HOUSEHOLD
+        val id = Ids.new()
+        val stamp = now()
+        dao.insertAttachment(AttachmentEntity(id, hid, operationId, path, stamp, stamp, false))
+        return id
+    }
+
+    suspend fun deleteAttachment(id: String) {
+        val row = dao.attachment(id) ?: return
+        dao.insertAttachment(row.copy(deleted = true, updatedAt = now()))
+    }
+
+    suspend fun dumpAll(): BackupData = BackupData(
+        createdAt = now(),
+        meta = dao.meta(),
+        members = dao.membersEvery(),
+        accounts = dao.accountsEvery(),
+        categories = dao.categoriesAll(),
+        operations = dao.operationsEvery(),
+        limits = dao.limitsAll(),
+        snapshots = dao.snapshotsAll(),
+        lines = dao.linesAll(),
+        planned = dao.plannedEvery(),
+        occurrences = dao.occurrencesAll(),
+        rules = dao.rulesEvery(),
+        excluded = dao.excludedEvery(),
+        credits = dao.creditsEvery(),
+        attachments = dao.attachmentsEvery(),
+    )
+
+    suspend fun restoreAll(data: BackupData) {
+        db.withTransaction {
+            dao.clearMeta(); dao.clearMembers(); dao.clearAccounts(); dao.clearCategories(); dao.clearOperations()
+            dao.clearLimits(); dao.clearSnapshots(); dao.clearLines(); dao.clearPlanned(); dao.clearOccurrences()
+            dao.clearRules(); dao.clearExcluded(); dao.clearCredits(); dao.clearAttachments()
+            data.meta?.let { dao.insertMeta(it) }
+            if (data.members.isNotEmpty()) dao.insertMembers(data.members)
+            if (data.accounts.isNotEmpty()) dao.insertAccounts(data.accounts)
+            if (data.categories.isNotEmpty()) dao.insertCategories(data.categories)
+            if (data.operations.isNotEmpty()) dao.insertOperations(data.operations)
+            data.limits.forEach { dao.insertLimit(it) }
+            if (data.snapshots.isNotEmpty()) dao.insertSnapshots(data.snapshots)
+            if (data.lines.isNotEmpty()) dao.insertLines(data.lines)
+            data.planned.forEach { dao.insertPlanned(it) }
+            if (data.occurrences.isNotEmpty()) dao.insertOccurrences(data.occurrences)
+            data.rules.forEach { dao.insertRule(it) }
+            data.excluded.forEach { dao.insertExcluded(it) }
+            if (data.credits.isNotEmpty()) dao.insertCredits(data.credits)
+            if (data.attachments.isNotEmpty()) dao.insertAttachments(data.attachments)
+        }
+    }
+
+    private suspend fun touchValuation(accountId: String, date: LocalDate) {
+        val account = dao.account(accountId) ?: return
+        if (account.groupName != CapitalGroup.PROPERTY.name) return
+        val updated = account.copy(valuationDate = date.toString(), updatedAt = now())
+        dao.insertAccounts(listOf(updated))
+        sync.pushAccount(updated)
+    }
+
+    private fun Category.toEntity(stamp: Long) = CategoryEntity(
+        id, Ids.HOUSEHOLD, name, kind.name, groupName, icon, color, container, false, sort, stamp, false,
+    )
+
+    private fun defaultAccounts(stamp: Long): List<AccountEntity> {
+        fun acc(id: String, name: String, group: CapitalGroup, bank: String?) = AccountEntity(
+            id, Ids.HOUSEHOLD, name, group.name, bank, null, "RUB", 0, Ru.earliestDay().toString(), null, false, stamp, false,
+            showOnExpenses = group != CapitalGroup.INVESTMENTS && group != CapitalGroup.PROPERTY,
+        )
+        return listOf(
+            acc("acc_tbank", "Карта Т-Банк", CapitalGroup.ACCOUNTS, "tbank"),
+            acc("acc_vtb", "Карта ВТБ", CapitalGroup.ACCOUNTS, "vtb"),
+            acc("acc_cash", "Наличные", CapitalGroup.CASH, null),
+            acc("acc_reserve", "Резервный фонд", CapitalGroup.RESERVE, null),
+            acc("acc_invest", "Инвестиции", CapitalGroup.INVESTMENTS, null),
+        )
+    }
+
+    private fun now() = System.currentTimeMillis()
+}

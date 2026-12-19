@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@mipmap/ic_launcher_b,@mipmap/ic_launcher_c,@drawable/ic_launcher_bg_b,@drawable/ic_launcher_fg_b,@drawable/ic_launcher_mono_b,@drawable/ic_launcher_bg_c,@drawable/ic_launcher_fg_c,@drawable/ic_launcher_mono_c" />

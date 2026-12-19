@@ -1,0 +1,43 @@
+# Gradle / Kotlin
+.gradle/
+.kotlin/
+build/
+**/build/
+captures/
+.cxx/
+.externalNativeBuild/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Local config
+local.properties
+
+# Signing — never commit
+app/signing/
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+
+# Firebase config
+google-services.json
+
+# Build outputs
+*.apk
+*.aab
+*.ap_
+*.dex
+output-metadata.json
+
+# Logs / temp
+*.log
+*.tmp
+
+# Personal data — never commit
+statements/
+*.statement.csv

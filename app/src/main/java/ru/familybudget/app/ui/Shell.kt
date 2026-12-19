@@ -1,0 +1,269 @@
+package ru.familybudget.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.ShoppingCart
+import androidx.compose.material.icons.outlined.PieChart
+import androidx.compose.material.icons.outlined.ShowChart
+import androidx.compose.material.icons.outlined.TrackChanges
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import kotlinx.coroutines.launch
+import ru.familybudget.app.ui.theme.LocalPalette
+
+object Routes {
+    const val HOME = "home"
+    const val LIMITS = "limits"
+    const val CAPITAL = "capital"
+    const val REPORTS = "reports"
+    const val SETTINGS = "settings"
+    const val ENTRY = "entry?opId={opId}"
+    const val OPS = "ops"
+    const val PLANNED = "planned"
+    const val PLANNED_EDIT = "planned/edit?id={id}"
+    const val CONFIRM = "confirm/{id}"
+    const val IMPORT = "import"
+    const val REVIEW = "review"
+    const val ACCOUNTS = "accounts"
+    const val CATEGORIES = "categories"
+    const val REPORTS_HUB = "reports?kind={kind}"
+    const val APP_SETTINGS = "app_settings"
+    const val BACKUPS = "backups"
+    const val AUTOPAY = "autopay"
+    const val AUTOPAY_EDIT = "autopay/edit?id={id}"
+    const val CHARTS = "charts"
+    const val CREDIT_EDIT = "credit/edit?id={id}"
+}
+
+@Composable
+fun BudgetRoot(openOccurrence: String?) {
+    val nav = rememberNavController()
+    val snack = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val message: (String) -> Unit = { text -> scope.launch { snack.showSnackbar(text) } }
+    val backStack by nav.currentBackStackEntryAsState()
+    val route = backStack?.destination?.route
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val showNav = route == Routes.HOME
+    LaunchedEffect(openOccurrence) {
+        if (!openOccurrence.isNullOrBlank()) nav.navigate("confirm/$openOccurrence")
+    }
+    val palette = LocalPalette.current
+    Scaffold(
+        containerColor = palette.page,
+        snackbarHost = { SnackbarHost(snack) },
+        bottomBar = {
+            if (showNav) {
+                BudgetBar(tab) { index -> tab = index }
+            }
+        },
+    ) { padding ->
+        NavHost(nav, Routes.HOME, Modifier.padding(padding)) {
+            composable(Routes.HOME) {
+                MainPager(
+                    page = tab,
+                    onPage = { tab = it },
+                    onAll = { nav.navigate(Routes.OPS) },
+                    onReview = { nav.navigate(Routes.REVIEW) },
+                    onEditPlanned = { nav.navigate("confirm/$it") },
+                    onPlanned = { nav.navigate(Routes.PLANNED) },
+                    onOpen = { nav.navigate("entry?opId=$it") },
+                    onSettings = { nav.navigate(Routes.SETTINGS) },
+                    onAccounts = { nav.navigate(Routes.ACCOUNTS) },
+                    onImport = { nav.navigate(Routes.IMPORT) },
+                    onMessage = message,
+                    onReports = { nav.navigate("reports?kind=$it") },
+                    onCredit = { nav.navigate("credit/edit?id=${it ?: ""}") },
+                    onAppSettings = { nav.navigate(Routes.APP_SETTINGS) },
+                    onBackups = { nav.navigate(Routes.BACKUPS) },
+                    onAutopay = { nav.navigate(Routes.AUTOPAY) },
+                    onCharts = { nav.navigate(Routes.CHARTS) },
+                    onCategories = { nav.navigate(Routes.CATEGORIES) },
+                )
+            }
+            composable(Routes.SETTINGS) {
+                SettingsRoute(
+                    onBack = { nav.popBackStack() },
+                    onImport = { nav.navigate(Routes.IMPORT) },
+                    onPlanned = { nav.navigate(Routes.PLANNED) },
+                    onAccounts = { nav.navigate(Routes.ACCOUNTS) },
+                    onCategories = { nav.navigate(Routes.CATEGORIES) },
+                    onReview = { nav.navigate(Routes.REVIEW) },
+                    onMessage = message,
+                )
+            }
+            composable(
+                Routes.ENTRY,
+                arguments = listOf(navArgument("opId") { type = NavType.StringType; nullable = true; defaultValue = null }),
+            ) { entry ->
+                val id = entry.arguments?.getString("opId")?.takeIf { it.isNotBlank() }
+                EntryRoute(
+                    id,
+                    onClose = { if (!nav.popBackStack()) nav.navigate(Routes.HOME) },
+                    onHistory = { nav.navigate(Routes.OPS) },
+                    onOpen = { nav.navigate("entry?opId=$it") },
+                )
+            }
+            composable(Routes.OPS) { OperationsRoute({ nav.popBackStack() }) { nav.navigate("entry?opId=$it") } }
+            composable(Routes.PLANNED) { PlannedRoute({ nav.popBackStack() }) { nav.navigate("planned/edit?id=${it ?: ""}") } }
+            composable(
+                Routes.PLANNED_EDIT,
+                arguments = listOf(navArgument("id") { type = NavType.StringType; nullable = true; defaultValue = null }),
+            ) { entry ->
+                val id = entry.arguments?.getString("id")?.takeIf { it.isNotBlank() }
+                PlannedEditRoute(id) { nav.popBackStack() }
+            }
+            composable(Routes.CONFIRM, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
+                ConfirmRoute(entry.arguments?.getString("id").orEmpty()) { nav.popBackStack() }
+            }
+            composable(Routes.IMPORT) { ImportRoute({ nav.popBackStack() }, message) }
+            composable(Routes.REVIEW) { ReviewRoute { nav.popBackStack() } }
+            composable(Routes.ACCOUNTS) { AccountsRoute { nav.popBackStack() } }
+            composable(Routes.CATEGORIES) { CategoriesRoute { nav.popBackStack() } }
+            composable(
+                Routes.REPORTS_HUB,
+                arguments = listOf(navArgument("kind") { type = NavType.StringType; defaultValue = "EXPENSE" }),
+            ) { entry ->
+                val kind = runCatching { ru.familybudget.core.model.OperationType.valueOf(entry.arguments?.getString("kind").orEmpty()) }
+                    .getOrDefault(ru.familybudget.core.model.OperationType.EXPENSE)
+                ReportsHubRoute(kind) { nav.popBackStack() }
+            }
+            composable(Routes.APP_SETTINGS) { AppSettingsRoute({ nav.popBackStack() }, { nav.navigate(Routes.CATEGORIES) }) }
+            composable(Routes.BACKUPS) { BackupsRoute({ nav.popBackStack() }, message) }
+            composable(Routes.AUTOPAY) { AutopayRoute({ nav.popBackStack() }) { nav.navigate("autopay/edit?id=${it ?: ""}") } }
+            composable(
+                Routes.AUTOPAY_EDIT,
+                arguments = listOf(navArgument("id") { type = NavType.StringType; nullable = true; defaultValue = null }),
+            ) { entry ->
+                AutopayEditRoute(entry.arguments?.getString("id")?.takeIf { it.isNotBlank() }) { nav.popBackStack() }
+            }
+            composable(Routes.CHARTS) { ChartsRoute { nav.popBackStack() } }
+            composable(
+                Routes.CREDIT_EDIT,
+                arguments = listOf(navArgument("id") { type = NavType.StringType; nullable = true; defaultValue = null }),
+            ) { entry ->
+                CreditEditRoute(entry.arguments?.getString("id")?.takeIf { it.isNotBlank() }) { nav.popBackStack() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MainPager(
+    page: Int,
+    onPage: (Int) -> Unit,
+    onAll: () -> Unit,
+    onReview: () -> Unit,
+    onEditPlanned: (String) -> Unit,
+    onPlanned: () -> Unit,
+    onOpen: (String) -> Unit,
+    onSettings: () -> Unit,
+    onAccounts: () -> Unit,
+    onImport: () -> Unit,
+    onMessage: (String) -> Unit,
+    onReports: (ru.familybudget.core.model.OperationType) -> Unit,
+    onCredit: (String?) -> Unit,
+    onAppSettings: () -> Unit,
+    onBackups: () -> Unit,
+    onAutopay: () -> Unit,
+    onCharts: () -> Unit,
+    onCategories: () -> Unit,
+) {
+    val pager = rememberPagerState(initialPage = page) { 5 }
+    LaunchedEffect(page) {
+        if (pager.currentPage != page) pager.animateScrollToPage(page)
+    }
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.settledPage }.collect { onPage(it) }
+    }
+    HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 4) { index ->
+        when (index) {
+            0 -> MoneyTabRoute(ru.familybudget.core.model.OperationType.EXPENSE, { onReports(ru.familybudget.core.model.OperationType.EXPENSE) }, onOpen, onMessage)
+            1 -> MoneyTabRoute(ru.familybudget.core.model.OperationType.INCOME, { onReports(ru.familybudget.core.model.OperationType.INCOME) }, onOpen, onMessage)
+            2 -> AccountsTabRoute(onMessage)
+            3 -> CapitalRoute(onAccounts = { onPage(2) }, onCredit = onCredit)
+            else -> MenuRoute(onSettings, onAppSettings, onBackups, onAutopay, onCharts, onCategories)
+        }
+    }
+}
+
+@Composable
+private fun BudgetBar(selected: Int, onSelect: (Int) -> Unit) {
+    val palette = LocalPalette.current
+    val items = listOf(
+        "Расходы" to Icons.Outlined.ShoppingCart,
+        "Доходы" to Icons.Outlined.Payments,
+        "Счета" to Icons.Outlined.AccountBalanceWallet,
+        "Капитал" to Icons.Outlined.ShowChart,
+        "Меню" to Icons.Outlined.Menu,
+    )
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 8.dp, vertical = 8.dp)
+            .shadow(8.dp, RoundedCornerShape(28.dp))
+            .clip(RoundedCornerShape(28.dp))
+            .background(palette.nav)
+            .padding(6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        items.forEachIndexed { index, pair ->
+            val (label, icon) = pair
+            val on = selected == index
+            Column(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(if (on) palette.navSelected else androidx.compose.ui.graphics.Color.Transparent)
+                    .clickable { onSelect(index) }
+                    .padding(vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(icon, label, tint = if (on) palette.navSelectedInk else palette.muted)
+                Text(label, color = if (on) palette.navSelectedInk else palette.muted, fontSize = 11.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1)
+            }
+        }
+    }
+}
