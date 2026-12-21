@@ -2,11 +2,15 @@ package ru.familybudget.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -54,7 +58,9 @@ class AccountsTabViewModel @Inject constructor(
 ) : ViewModel() {
     val ledger = session.ledger
     fun show(id: String, value: Boolean) = viewModelScope.launch { repository.setShowOnExpenses(id, value) }
-    fun save(account: Account) = viewModelScope.launch { repository.saveAccount(account) }
+    fun save(account: Account) = viewModelScope.launch {
+        repository.saveAccount(account, iconKey = account.iconKey, colorIdx = account.colorIdx, isReserve = account.isReserve)
+    }
     fun transfer(from: String, to: String, amount: Long, date: LocalDate, comment: String) = viewModelScope.launch {
         repository.saveManual(null, OperationType.TRANSFER, amount, null, null, from, to, null, date, comment)
     }
@@ -83,56 +89,110 @@ fun AccountsTabBody(
     val palette = LocalPalette()
     val today = LocalDate.now()
     val accounts = ledger.accounts.filter { !it.archived }
-    val total = accounts.sumOf { Balances.balanceAt(it.id, today, ledger.accounts, ledger.snapshots, ledger.operations) }
+    fun balance(id: String) = Balances.balanceAt(id, today, ledger.accounts, ledger.snapshots, ledger.operations)
+    val operational = accounts.filter { !it.isReserve }
+    val reserve = accounts.filter { it.isReserve }
+    val reserveTotal = reserve.sumOf { balance(it.id) }
+    val total = accounts.sumOf { balance(it.id) }
     var edit by remember { mutableStateOf<Account?>(null) }
     var transfer by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(palette.page).verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("Счета", color = palette.ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
         Text(Kopecks(total).formatRub(), color = if (total < 0) Color(0xFFC62828) else palette.ink, fontSize = 32.sp, fontWeight = FontWeight.Bold)
-        CapitalGroup.entries.forEach { group ->
-            val rows = accounts.filter { it.group == group }
-            if (rows.isEmpty()) return@forEach
-            Text(groupTitle(group), color = palette.muted, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 14.dp, bottom = 4.dp))
-            rows.forEach { account ->
-                val balance = Balances.balanceAt(account.id, today, ledger.accounts, ledger.snapshots, ledger.operations)
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(palette.card).clickable { edit = account }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(account.name, color = palette.ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("на экране Расходы", color = palette.muted, fontSize = 12.sp)
-                    }
-                    Checkbox(account.showOnExpenses, { onShow(account.id, it) })
-                    Text(Kopecks(balance).formatRub(), color = if (balance < 0) Color(0xFFC62828) else palette.ink, fontWeight = FontWeight.Bold)
-                }
+
+        if (reserve.isNotEmpty()) {
+            Column(
+                Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(24.dp)).background(palette.capitalBg).padding(16.dp),
+            ) {
+                Text("Резервный фонд", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    Kopecks(reserveTotal).formatRub(),
+                    color = palette.ink,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+                Text(
+                    "${reserve.size} ${if (reserve.size == 1) "актив" else "актива"} · пополняется переводом между счетами",
+                    color = palette.ink.copy(alpha = 0.65f),
+                    fontSize = 12.sp,
+                )
             }
         }
-        Text("Добавить счёт", color = palette.buttonInk, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 16.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(palette.button).clickable {
+
+        Text("Оперативные счета", color = palette.muted, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+        if (operational.isEmpty()) {
+            Text("Нет оперативных счетов", color = palette.muted, fontSize = 13.sp)
+        }
+        operational.forEach { account -> AccountRow(account, balance(account.id), palette, { edit = account }, { onShow(account.id, it) }) }
+
+        Text("Резервный фонд / активы", color = palette.muted, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+        if (reserve.isEmpty()) {
+            Text("Нет активов резервного фонда", color = palette.muted, fontSize = 13.sp)
+        }
+        reserve.forEach { account -> AccountRow(account, balance(account.id), palette, { edit = account }, { onShow(account.id, it) }) }
+
+        Text("Добавить счёт / актив", color = palette.buttonInk, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 16.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(palette.button).clickable {
             edit = Account("", "", CapitalGroup.ACCOUNTS, null, null, "RUB", 0, Ru.earliestDay(), null, false)
         }.padding(14.dp))
-        Text("Перевод", color = palette.ink, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(palette.card).clickable { transfer = true }.padding(14.dp))
+        Text("Перевод между счетами", color = palette.ink, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(palette.card).clickable { transfer = true }.padding(14.dp))
+        Spacer(Modifier.height(16.dp))
     }
     edit?.let { account -> AccountDialog(account, { edit = null }, { onSave(it); edit = null }) }
     if (transfer) TransferDialog(ledger, { transfer = false }, onTransfer)
 }
 
 @Composable
+private fun AccountRow(account: Account, balance: Long, palette: ru.familybudget.app.ui.theme.BudgetPalette, onEdit: () -> Unit, onShow: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(16.dp)).background(palette.card).clickable(onClick = onEdit).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CategoryIconBadge(account.iconKey, account.colorIdx, size = 34.dp)
+        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+            Text(account.name, color = palette.ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (account.isReserve) "резервный фонд" else "на экране Расходы", color = palette.muted, fontSize = 12.sp)
+        }
+        Checkbox(account.showOnExpenses, onShow)
+        Text(Kopecks(balance).formatRub(), color = if (balance < 0) Color(0xFFC62828) else palette.ink, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
 private fun AccountDialog(source: Account, onDismiss: () -> Unit, onSave: (Account) -> Unit) {
+    val palette = LocalPalette()
     var name by remember { mutableStateOf(source.name) }
-    var group by remember { mutableStateOf(source.group) }
     var bank by remember { mutableStateOf(source.bank.orEmpty()) }
     var opening by remember { mutableStateOf((source.openingBalanceKopecks / 100).toString()) }
     var archived by remember { mutableStateOf(source.archived) }
+    var showOnExpenses by remember { mutableStateOf(source.showOnExpenses) }
+    var isReserve by remember { mutableStateOf(source.isReserve) }
+    var iconKey by remember { mutableStateOf(source.iconKey.ifBlank { IconCatalog.defaultIconFor(name.ifBlank { "счёт" }) }) }
+    var colorIdx by remember { mutableStateOf(source.colorIdx) }
+    var pickIcon by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (source.id.isBlank()) "Новый счёт" else "Счёт") },
+        title = { Text(if (source.id.isBlank()) "Новый счёт / актив" else "Счёт") },
         text = {
             Column {
-                OutlinedTextField(name, { name = it }, label = { Text("Название") }, singleLine = true)
-                Text(groupTitle(group), modifier = Modifier.padding(top = 8.dp).clickable {
-                    val values = CapitalGroup.entries
-                    group = values[(values.indexOf(group) + 1) % values.size]
-                })
-                OutlinedTextField(bank, { bank = it }, label = { Text("Банк") }, singleLine = true)
+                OutlinedTextField(name, { name = it }, label = { Text("Название (любой актив: Депозит, Золото, Валюта, Крипта…)") }, singleLine = true)
+                Row(
+                    Modifier.padding(top = 10.dp).clip(RoundedCornerShape(14.dp)).background(palette.page).clickable { pickIcon = true }.padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CategoryIconBadge(iconKey, colorIdx, size = 34.dp)
+                    Text("Иконка и цвет", color = palette.ink, modifier = Modifier.padding(start = 10.dp))
+                }
+                OutlinedTextField(bank, { bank = it }, label = { Text("Банк (необязательно)") }, singleLine = true)
                 OutlinedTextField(opening, { opening = it.filter { ch -> ch.isDigit() || ch == '-' } }, label = { Text("Начальный остаток, ₽") }, singleLine = true)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(isReserve, { isReserve = it })
+                    Text("Входит в Резервный фонд", color = palette.ink)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(showOnExpenses, { showOnExpenses = it })
+                    Text("Показывать плиткой на Расходах", color = palette.ink)
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(archived, { archived = it })
                     Text("В архиве")
@@ -142,11 +202,31 @@ private fun AccountDialog(source: Account, onDismiss: () -> Unit, onSave: (Accou
         confirmButton = {
             TextButton(onClick = {
                 val kopecks = (opening.toLongOrNull() ?: 0L) * 100
-                onSave(source.copy(name = name.ifBlank { "Счёт" }, group = group, bank = bank.ifBlank { null }, openingBalanceKopecks = kopecks, archived = archived, showOnExpenses = group != CapitalGroup.INVESTMENTS && group != CapitalGroup.PROPERTY || source.showOnExpenses))
+                val group = if (isReserve && source.group == CapitalGroup.ACCOUNTS) CapitalGroup.RESERVE else source.group
+                onSave(
+                    source.copy(
+                        name = name.ifBlank { if (isReserve) "Актив" else "Счёт" },
+                        group = group,
+                        bank = bank.ifBlank { null },
+                        openingBalanceKopecks = kopecks,
+                        archived = archived,
+                        showOnExpenses = showOnExpenses,
+                        iconKey = iconKey,
+                        colorIdx = colorIdx,
+                        isReserve = isReserve,
+                    )
+                )
             }) { Text("Сохранить") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
     )
+    if (pickIcon) {
+        IconAndColorPickerDialog(iconKey, colorIdx, { pickIcon = false }) { key, idx ->
+            iconKey = key
+            colorIdx = idx
+            pickIcon = false
+        }
+    }
 }
 
 @Composable
@@ -171,6 +251,7 @@ private fun TransferDialog(ledger: Ledger, onDismiss: () -> Unit, onTransfer: (S
                 })
                 OutlinedTextField(amount, { amount = it.filter { ch -> ch.isDigit() } }, label = { Text("Сумма, ₽") }, singleLine = true)
                 OutlinedTextField(comment, { comment = it }, label = { Text("Комментарий") }, singleLine = true)
+                Text("Можно вывести деньги из любого актива Резервного фонда на оперативный счёт.", fontSize = 12.sp, color = androidx.compose.ui.graphics.Color(0xFF8C8796))
             }
         },
         confirmButton = {
@@ -184,14 +265,6 @@ private fun TransferDialog(ledger: Ledger, onDismiss: () -> Unit, onTransfer: (S
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
     )
-}
-
-private fun groupTitle(group: CapitalGroup) = when (group) {
-    CapitalGroup.RESERVE -> "Резерв"
-    CapitalGroup.INVESTMENTS -> "Инвестиции"
-    CapitalGroup.ACCOUNTS -> "Счета и карты"
-    CapitalGroup.CASH -> "Наличные и валюта"
-    CapitalGroup.PROPERTY -> "Недвижимость"
 }
 
 @Composable

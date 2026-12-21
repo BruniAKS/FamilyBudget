@@ -77,6 +77,7 @@ class CloudSync @Inject constructor(
     fun pushMember(entity: MemberEntity) = push(entity.householdId, "members", entity.id, memberMap(entity))
     fun pushAccount(entity: AccountEntity) = push(entity.householdId, "accounts", entity.id, accountMap(entity))
     fun pushCategory(entity: CategoryEntity) = push(entity.householdId, "categories", entity.id, categoryMap(entity))
+    fun pushCategoryGroup(entity: CategoryGroupEntity) = push(entity.householdId, "categoryGroups", entity.id, categoryGroupMap(entity))
     fun pushOperation(entity: OperationEntity) = push(entity.householdId, "operations", entity.id, operationMap(entity))
     fun pushLimit(entity: LimitEntity) = push(entity.householdId, "limits", entity.id, limitMap(entity))
     fun pushPlanned(entity: PlannedEntity) = push(entity.householdId, "planned", entity.id, plannedMap(entity))
@@ -162,6 +163,7 @@ class CloudSync @Inject constructor(
         store.collection("households").document(household).set(metaMap(meta.copy(householdId = household))).awaitTask()
         dao.members().forEach { set(store, household, "members", it.id, memberMap(it)) }
         dao.accounts().forEach { set(store, household, "accounts", it.id, accountMap(it)) }
+        dao.categoryGroupsAll().forEach { set(store, household, "categoryGroups", it.id, categoryGroupMap(it)) }
         dao.categoriesAll().forEach { set(store, household, "categories", it.id, categoryMap(it)) }
         dao.operations().forEach { set(store, household, "operations", it.id, operationMap(it)) }
         dao.limitsAll().forEach { set(store, household, "limits", it.id, limitMap(it)) }
@@ -183,6 +185,7 @@ class CloudSync @Inject constructor(
     private suspend fun pullAll(store: FirebaseFirestore, household: String) {
         pull(store, household, "members") { memberFrom(household, it) }
         pull(store, household, "accounts") { accountFrom(household, it) }
+        pull(store, household, "categoryGroups") { categoryGroupFrom(household, it) }
         pull(store, household, "categories") { categoryFrom(household, it) }
         pull(store, household, "operations") { operationFrom(household, it) }
         pull(store, household, "limits") { limitFrom(household, it) }
@@ -216,6 +219,7 @@ class CloudSync @Inject constructor(
         }
         listenTo("operations") { operationFrom(household, it) }
         listenTo("accounts") { accountFrom(household, it) }
+        listenTo("categoryGroups") { categoryGroupFrom(household, it) }
         listenTo("categories") { categoryFrom(household, it) }
         listenTo("members") { memberFrom(household, it) }
         listenTo("limits") { limitFrom(household, it) }
@@ -242,6 +246,13 @@ class CloudSync @Inject constructor(
         val local = dao.account(doc.id)
         if (local != null && local.updatedAt > remote) return
         dao.insertAccounts(listOf(accountEntity(household, doc)))
+    }
+
+    private suspend fun categoryGroupFrom(household: String, doc: DocumentSnapshot) {
+        val remote = doc.getLong("updatedAt") ?: 0L
+        val local = dao.categoryGroup(doc.id)
+        if (local != null && local.updatedAt > remote) return
+        dao.insertCategoryGroups(listOf(categoryGroupEntity(household, doc)))
     }
 
     private suspend fun categoryFrom(household: String, doc: DocumentSnapshot) {
@@ -317,12 +328,20 @@ class CloudSync @Inject constructor(
         "openingBalanceKopecks" to e.openingBalanceKopecks, "openingDate" to e.openingDate,
         "valuationDate" to (e.valuationDate ?: ""), "archived" to e.archived,
         "updatedAt" to e.updatedAt, "deleted" to e.deleted,
+        "iconKey" to e.iconKey, "colorIdx" to e.colorIdx, "isReserve" to e.isReserve,
+    )
+
+    private fun categoryGroupMap(e: CategoryGroupEntity) = mapOf(
+        "householdId" to e.householdId, "name" to e.name, "kind" to e.kind,
+        "iconKey" to e.iconKey, "colorIdx" to e.colorIdx, "sort" to e.sort,
+        "archived" to e.archived, "updatedAt" to e.updatedAt, "deleted" to e.deleted,
     )
 
     private fun categoryMap(e: CategoryEntity) = mapOf(
         "householdId" to e.householdId, "name" to e.name, "kind" to e.kind, "groupName" to e.groupName,
         "icon" to e.icon, "color" to e.color, "container" to e.container, "archived" to e.archived,
         "sort" to e.sort, "updatedAt" to e.updatedAt, "deleted" to e.deleted,
+        "groupId" to (e.groupId ?: ""), "iconKey" to e.iconKey, "colorIdx" to e.colorIdx,
     )
 
     private fun operationMap(e: OperationEntity) = mapOf(
@@ -333,6 +352,7 @@ class CloudSync @Inject constructor(
         "source" to e.source, "status" to e.status, "fingerprint" to (e.fingerprint ?: ""),
         "altFingerprint" to (e.altFingerprint ?: ""), "plannedOccurrenceId" to (e.plannedOccurrenceId ?: ""),
         "recordedAt" to e.recordedAt, "updatedAt" to e.updatedAt, "deleted" to e.deleted,
+        "isPenalty" to e.isPenalty,
     )
 
     private fun limitMap(e: LimitEntity) = mapOf(
@@ -376,11 +396,23 @@ class CloudSync @Inject constructor(
         d.id, h, d.str("name") ?: "Счёт", d.str("groupName") ?: "ACCOUNTS", d.str("bank").blankToNull(),
         d.str("mask").blankToNull(), d.str("currency") ?: "RUB", d.lng("openingBalanceKopecks"),
         d.str("openingDate") ?: "2027-01-01", d.str("valuationDate").blankToNull(), d.bool("archived"), d.lng("updatedAt"), d.bool("deleted"),
+        iconKey = d.str("iconKey") ?: "wallet",
+        colorIdx = d.lng("colorIdx").toInt(),
+        isReserve = d.bool("isReserve"),
+    )
+
+    private fun categoryGroupEntity(h: String, d: DocumentSnapshot) = CategoryGroupEntity(
+        d.id, h, d.str("name") ?: "Группа", d.str("kind") ?: "EXPENSE",
+        d.str("iconKey") ?: "folder", d.lng("colorIdx").toInt(), d.lng("sort").toInt(),
+        d.bool("archived"), d.lng("updatedAt"), d.bool("deleted"),
     )
 
     private fun categoryEntity(h: String, d: DocumentSnapshot) = CategoryEntity(
         d.id, h, d.str("name") ?: "Категория", d.str("kind") ?: "EXPENSE", d.str("groupName") ?: "Прочее",
         d.str("icon") ?: "other", d.lng("color"), d.lng("container"), d.bool("archived"), d.lng("sort").toInt(), d.lng("updatedAt"), d.bool("deleted"),
+        groupId = d.str("groupId").blankToNull(),
+        iconKey = d.str("iconKey") ?: "star",
+        colorIdx = d.lng("colorIdx").toInt(),
     )
 
     private fun operationEntity(h: String, d: DocumentSnapshot) = OperationEntity(
@@ -389,6 +421,7 @@ class CloudSync @Inject constructor(
         d.str("memberId").blankToNull(), d.str("date") ?: "2027-01-01", d.str("comment") ?: "",
         d.str("source") ?: "IMPORT", d.str("status") ?: "POSTED", d.str("fingerprint").blankToNull(),
         d.str("altFingerprint").blankToNull(), d.str("plannedOccurrenceId").blankToNull(), d.lng("recordedAt"), d.lng("updatedAt"), d.bool("deleted"),
+        isPenalty = d.bool("isPenalty"),
     )
 
     private fun limitEntity(h: String, d: DocumentSnapshot) = LimitEntity(

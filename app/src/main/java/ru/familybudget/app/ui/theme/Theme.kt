@@ -17,6 +17,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import ru.familybudget.app.R
+import ru.familybudget.app.data.ButtonShape
 import ru.familybudget.app.data.ThemeMode
 
 data class BudgetPalette(
@@ -40,6 +41,11 @@ data class BudgetPalette(
     val capitalBg: Color,
     val sheet: Color,
     val dark: Boolean,
+    val calcExpenseKey: Color = Color(0xFFE4E0F0),
+    val calcExpenseKeyInk: Color = Color(0xFF1F1D2B),
+    val calcIncomeKey: Color = Color(0xFFD8EBE0),
+    val calcIncomeKeyInk: Color = Color(0xFF142E22),
+    val calcOpKey: Color = Color(0xFFEAE4DA),
 )
 
 private val LightPalette = BudgetPalette(
@@ -63,9 +69,16 @@ private val LightPalette = BudgetPalette(
     capitalBg = Color(0xFFE4DDFB),
     sheet = Color(0xFFFFF0BF),
     dark = false,
+    calcExpenseKey = Color(0xFFE4E0F0),
+    calcExpenseKeyInk = Color(0xFF1F1D2B),
+    calcIncomeKey = Color(0xFFD8EBE0),
+    calcIncomeKeyInk = Color(0xFF142E22),
+    calcOpKey = Color(0xFFEAE4DA),
 )
 
 val LocalPalette = staticCompositionLocalOf { LightPalette }
+
+val LocalButtonShape = staticCompositionLocalOf { ButtonShape.ROUND }
 
 private val Nunito = FontFamily(
     Font(R.font.nunito_regular, FontWeight.Normal),
@@ -110,16 +123,59 @@ private val DarkPalette = BudgetPalette(
     capitalBg = Color(0xFF2C2840),
     sheet = Color(0xFF3A3320),
     dark = true,
+    calcExpenseKey = Color(0xFF33364A),
+    calcExpenseKeyInk = Color(0xFFF3EEE6),
+    calcIncomeKey = Color(0xFF233B31),
+    calcIncomeKeyInk = Color(0xFFF3EEE6),
+    calcOpKey = Color(0xFF2E2C36),
+)
+
+private val AmoledPalette = BudgetPalette(
+    page = Color(0xFF000000),
+    card = Color(0xFF121216),
+    ink = Color(0xFFF3EEE6),
+    muted = Color(0xFFB4AEC0),
+    incomeBg = Color(0xFF1A2E26),
+    incomeFg = Color(0xFFF3EEE6),
+    expenseBg = Color(0xFF241E22),
+    expenseFg = Color(0xFFF3EEE6),
+    amountBg = Color(0xFF2A2418),
+    nav = Color(0xFF121216),
+    navSelected = Color(0xFFF3EEE6),
+    navSelectedInk = Color(0xFF000000),
+    button = Color(0xFFF3EEE6),
+    buttonInk = Color(0xFF000000),
+    line = Color(0xFF262630),
+    positive = Color(0xFF6BC49A),
+    negative = Color(0xFFFF9BB8),
+    capitalBg = Color(0xFF1E1C2A),
+    sheet = Color(0xFF1E1A14),
+    dark = true,
+    calcExpenseKey = Color(0xFF242838),
+    calcExpenseKeyInk = Color(0xFFF3EEE6),
+    calcIncomeKey = Color(0xFF1A2E26),
+    calcIncomeKeyInk = Color(0xFFF3EEE6),
+    calcOpKey = Color(0xFF1E1E26),
 )
 
 @Composable
-fun BudgetTheme(mode: ThemeMode, fontScale: Float = 1f, content: @Composable () -> Unit) {
+fun BudgetTheme(
+    mode: ThemeMode,
+    fontScale: Float = 1f,
+    amoledBlack: Boolean = false,
+    buttonShape: ButtonShape = ButtonShape.ROUND,
+    content: @Composable () -> Unit,
+) {
     val dark = when (mode) {
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
-    val palette = if (dark) DarkPalette else LightPalette
+    val palette = when {
+        dark && amoledBlack -> AmoledPalette
+        dark -> DarkPalette
+        else -> LightPalette
+    }
     val scheme = if (dark) {
         darkColorScheme(
             background = palette.page,
@@ -128,7 +184,7 @@ fun BudgetTheme(mode: ThemeMode, fontScale: Float = 1f, content: @Composable () 
             onPrimary = palette.buttonInk,
             onBackground = palette.ink,
             onSurface = palette.ink,
-            surfaceVariant = Color(0xFF24242E),
+            surfaceVariant = if (amoledBlack) Color(0xFF1A1A20) else Color(0xFF24242E),
             outline = palette.line,
         )
     } else {
@@ -146,6 +202,7 @@ fun BudgetTheme(mode: ThemeMode, fontScale: Float = 1f, content: @Composable () 
     val density = LocalDensity.current
     CompositionLocalProvider(
         LocalPalette provides palette,
+        LocalButtonShape provides buttonShape,
         LocalDensity provides Density(density.density, density.fontScale * fontScale),
     ) {
         MaterialTheme(colorScheme = scheme, typography = AppType, content = content)

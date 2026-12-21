@@ -5,15 +5,26 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -23,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -36,6 +48,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.launch
 import ru.familybudget.app.data.BackupManager
+import ru.familybudget.app.data.BudgetRepository
 import ru.familybudget.app.data.Ledger
 import ru.familybudget.app.data.Session
 import ru.familybudget.app.data.SettingsStore
@@ -43,6 +56,7 @@ import ru.familybudget.app.data.YandexDisk
 import ru.familybudget.app.ui.theme.LocalPalette
 import ru.familybudget.core.exporting.CsvExport
 import ru.familybudget.core.exporting.ExportRow
+import ru.familybudget.core.model.Account
 import ru.familybudget.core.model.OperationType
 import ru.familybudget.core.money.Kopecks
 import ru.familybudget.core.text.Ru
@@ -59,8 +73,9 @@ fun MenuRoute(
     onAutopay: () -> Unit,
     onCharts: () -> Unit,
     onCategories: () -> Unit,
+    onStyle: () -> Unit = {},
 ) {
-    MenuBody(onSettings, onAppSettings, onBackups, onAutopay, onCharts, onCategories)
+    MenuBody(onSettings, onAppSettings, onBackups, onAutopay, onCharts, onCategories, onStyle)
 }
 
 @Composable
@@ -74,9 +89,16 @@ fun MenuBody(
     onAutopay: () -> Unit,
     onCharts: () -> Unit,
     onCategories: () -> Unit,
+    onStyle: () -> Unit = {},
 ) {
     val palette = LocalPalette.current
-    Column(Modifier.fillMaxSize().background(palette.page).padding(16.dp)) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(palette.page)
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
+    ) {
         Text("Меню", color = palette.ink, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 12.dp))
         listOf(
             "Настройки" to onSettings,
@@ -94,6 +116,23 @@ fun MenuBody(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(18.dp)).background(palette.card).clickable(onClick = action).padding(16.dp),
             )
         }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(palette.card)
+                .clickable(onClick = onStyle)
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Outlined.Palette, contentDescription = null, tint = palette.ink, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Text("Стиль", color = palette.ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text("Кнопки, тема, чёрный AMOLED", color = palette.muted, fontSize = 13.sp)
+            }
+        }
     }
 }
 
@@ -102,6 +141,7 @@ class AppSettingsViewModel @Inject constructor(
     session: Session,
     val settings: SettingsStore,
     private val yandex: YandexDisk,
+    val repo: BudgetRepository,
 ) : ViewModel() {
     val ledger = session.ledger
     fun export(month: YearMonth, onMessage: (String) -> Unit) = viewModelScope.launch {
@@ -119,7 +159,7 @@ class AppSettingsViewModel @Inject constructor(
 }
 
 @Composable
-fun AppSettingsRoute(onBack: () -> Unit, onCategories: () -> Unit) {
+fun AppSettingsRoute(onBack: () -> Unit, onCategories: () -> Unit, onStyle: () -> Unit = {}) {
     val vm: AppSettingsViewModel = hiltViewModel()
     val ledger by vm.ledger.collectAsState()
     val scale by vm.settings.fontScale.collectAsState(1f)
@@ -127,7 +167,22 @@ fun AppSettingsRoute(onBack: () -> Unit, onCategories: () -> Unit) {
     val income by vm.settings.defaultIncomeAccount.collectAsState(null)
     val day by vm.settings.monthStartDay.collectAsState(1)
     val scope = rememberCoroutineScope()
-    AppSettingsBody(ledger, scale, expense, income, day, onBack, onCategories, { scope.launch { vm.settings.setFontScale(it) } }, { scope.launch { vm.settings.setDefaultExpenseAccount(it) } }, { scope.launch { vm.settings.setDefaultIncomeAccount(it) } }, { scope.launch { vm.settings.setMonthStartDay(it) } }, { vm.export(YearMonth.now(), it) })
+    AppSettingsBody(
+        ledger,
+        scale,
+        expense,
+        income,
+        day,
+        onBack,
+        onCategories,
+        { scope.launch { vm.settings.setFontScale(it) } },
+        { scope.launch { vm.settings.setDefaultExpenseAccount(it) } },
+        { scope.launch { vm.settings.setDefaultIncomeAccount(it) } },
+        { scope.launch { vm.settings.setMonthStartDay(it) } },
+        { vm.export(YearMonth.now(), it) },
+        onStyle,
+        { id, checked -> scope.launch { vm.repo.setShowOnExpenses(id, checked) } },
+    )
 }
 
 @Composable
@@ -147,29 +202,178 @@ fun AppSettingsBody(
     onIncome: (String?) -> Unit,
     onDay: (Int) -> Unit,
     onExport: ((String) -> Unit) -> Unit,
+    onStyle: () -> Unit = {},
+    onAccountShow: (String, Boolean) -> Unit = { _, _ -> },
 ) {
     val palette = LocalPalette.current
-    val names = ledger.accounts.filter { !it.archived }
-    Column(Modifier.fillMaxSize().background(palette.page).verticalScroll(rememberScrollState()).padding(16.dp)) {
+    val active = ledger.accounts.filter { !it.archived }
+    var picker by remember { mutableStateOf(false) }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(palette.page)
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
+    ) {
         Text("‹ Параметры учёта", color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable(onClick = onBack))
-        Text("Размер шрифта", color = palette.muted, modifier = Modifier.padding(top = 12.dp))
-        Row {
-            listOf(0.9f to "Мелкий", 1f to "Обычный", 1.15f to "Крупный", 1.3f to "Очень").forEach { (value, label) ->
-                Text(label, color = if (scale == value) palette.buttonInk else palette.ink, modifier = Modifier.padding(4.dp).clip(RoundedCornerShape(12.dp)).background(if (scale == value) palette.button else palette.card).clickable { onScale(value) }.padding(8.dp), fontSize = 12.sp)
+        Spacer(Modifier.height(16.dp))
+
+        // Card 1: Размер шрифта
+        SettingsCard {
+            Text("Размер шрифта", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0.9f to "Мелкий", 1f to "Обычный", 1.15f to "Крупный", 1.3f to "Очень").forEach { (value, label) ->
+                    Text(
+                        label,
+                        color = if (scale == value) palette.buttonInk else palette.ink,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (scale == value) palette.button else palette.page)
+                            .clickable { onScale(value) }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        fontSize = 12.sp,
+                    )
+                }
             }
         }
-        Text("Счёт расходов: ${names.firstOrNull { it.id == expenseId }?.name ?: "первый"}", color = palette.ink, modifier = Modifier.padding(top = 12.dp).clickable {
-            val ids = names.map { it.id }
-            if (ids.isNotEmpty()) onExpense(ids[(ids.indexOf(expenseId) + 1).mod(ids.size)])
-        })
-        Text("Счёт доходов: ${names.firstOrNull { it.id == incomeId }?.name ?: "первый"}", color = palette.ink, modifier = Modifier.padding(top = 8.dp).clickable {
-            val ids = names.map { it.id }
-            if (ids.isNotEmpty()) onIncome(ids[(ids.indexOf(incomeId) + 1).mod(ids.size)])
-        })
-        Text("Бюджетный месяц с $day числа", color = palette.ink, modifier = Modifier.padding(top = 8.dp).clickable { onDay(if (day >= 28) 1 else day + 1) })
-        Text("Категории", color = palette.buttonInk, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 16.dp).clip(RoundedCornerShape(14.dp)).background(palette.button).clickable(onClick = onCategories).padding(12.dp))
-        Text("Экспорт CSV за ${Ru.monthTitle(YearMonth.now())}", color = palette.ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp).clickable { onExport { } })
+
+        // Card 2: Счета для расходов и доходов
+        SettingsCard {
+            Text("Счета для расходов и доходов", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            val shown = active.count { it.showOnExpenses }
+            Text("Выбрано счетов: $shown из ${active.size}", color = palette.muted, fontSize = 13.sp)
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Выбрать счета...",
+                color = palette.buttonInk,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.button)
+                    .clickable { picker = true }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            )
+        }
+
+        // Card: значения по умолчанию
+        SettingsCard {
+            Text("Значения по умолчанию", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Счёт расходов: ${active.firstOrNull { it.id == expenseId }?.name ?: "первый"}",
+                color = palette.ink,
+                fontSize = 15.sp,
+                modifier = Modifier.fillMaxWidth().clickable {
+                    val ids = active.map { it.id }
+                    if (ids.isNotEmpty()) onExpense(ids[(ids.indexOf(expenseId) + 1).mod(ids.size)])
+                }.padding(vertical = 4.dp),
+            )
+            Text(
+                "Счёт доходов: ${active.firstOrNull { it.id == incomeId }?.name ?: "первый"}",
+                color = palette.ink,
+                fontSize = 15.sp,
+                modifier = Modifier.fillMaxWidth().clickable {
+                    val ids = active.map { it.id }
+                    if (ids.isNotEmpty()) onIncome(ids[(ids.indexOf(incomeId) + 1).mod(ids.size)])
+                }.padding(vertical = 4.dp),
+            )
+            Text(
+                "Бюджетный месяц с $day числа",
+                color = palette.ink,
+                fontSize = 15.sp,
+                modifier = Modifier.fillMaxWidth().clickable { onDay(if (day >= 28) 1 else day + 1) }.padding(vertical = 4.dp),
+            )
+        }
+
+        // Card 3: Статьи и категории
+        SettingsCard {
+            NavRow("Статьи и категории", "Управление статьями и группами", onCategories)
+        }
+
+        // Card 4: Стиль и оформление
+        SettingsCard {
+            NavRow("Стиль и оформление", "Кнопки, тема, чёрный AMOLED", onStyle)
+        }
+
+        // Card: Экспорт
+        SettingsCard {
+            Text(
+                "Экспорт CSV за ${Ru.monthTitle(YearMonth.now())}",
+                color = palette.ink,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.fillMaxWidth().clickable { onExport { } }.padding(vertical = 4.dp),
+            )
+        }
     }
+    if (picker) {
+        AccountShowPickerDialog(active, onAccountShow) { picker = false }
+    }
+}
+
+@Composable
+private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
+    val palette = LocalPalette.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 12.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(palette.card)
+            .padding(16.dp),
+        content = content,
+    )
+}
+
+@Composable
+private fun NavRow(title: String, subtitle: String, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = palette.muted, fontSize = 12.sp)
+        }
+        Text("›", color = palette.muted, fontSize = 20.sp)
+    }
+}
+
+@Composable
+private fun AccountShowPickerDialog(
+    accounts: List<Account>,
+    onToggle: (String, Boolean) -> Unit,
+    onDone: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text("Счета для расходов и доходов") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                accounts.forEach { acc ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onToggle(acc.id, !acc.showOnExpenses) }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = acc.showOnExpenses,
+                            onCheckedChange = { onToggle(acc.id, it) },
+                        )
+                        Text(acc.name, color = palette.ink, fontSize = 15.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDone) { Text("Готово") } },
+    )
 }
 
 @HiltViewModel

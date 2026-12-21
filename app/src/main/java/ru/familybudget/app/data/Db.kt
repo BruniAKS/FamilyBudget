@@ -49,6 +49,23 @@ data class AccountEntity(
     val deleted: Boolean,
     val showOnExpenses: Boolean = true,
     val sort: Int = 0,
+    val iconKey: String = "wallet",
+    val colorIdx: Int = 0,
+    val isReserve: Boolean = false,
+)
+
+@Entity(tableName = "category_groups")
+data class CategoryGroupEntity(
+    @PrimaryKey val id: String,
+    val householdId: String,
+    val name: String,
+    val kind: String,
+    val iconKey: String = "folder",
+    val colorIdx: Int = 0,
+    val sort: Int = 0,
+    val archived: Boolean = false,
+    val updatedAt: Long,
+    val deleted: Boolean = false,
 )
 
 @Entity(tableName = "categories")
@@ -65,6 +82,9 @@ data class CategoryEntity(
     val sort: Int,
     val updatedAt: Long,
     val deleted: Boolean,
+    val groupId: String? = null,
+    val iconKey: String = "star",
+    val colorIdx: Int = 0,
 )
 
 @Entity(
@@ -98,12 +118,14 @@ data class OperationEntity(
     val linkedOperationId: String? = null,
     val creditId: String? = null,
     val principalKopecks: Long? = null,
+    val isPenalty: Boolean = false,
 )
 
 @Entity(tableName = "limits")
 data class LimitEntity(
     @PrimaryKey val id: String,
     val householdId: String,
+    /** Идентификатор категории либо "group:<groupId>" для бюджета группы. */
     val categoryId: String,
     val yearMonth: String,
     val limitKopecks: Long,
@@ -265,6 +287,9 @@ interface BudgetDao {
     @Query("SELECT * FROM categories WHERE deleted = 0 ORDER BY sort, name")
     fun observeCategories(): Flow<List<CategoryEntity>>
 
+    @Query("SELECT * FROM category_groups WHERE deleted = 0 ORDER BY sort, name")
+    fun observeCategoryGroups(): Flow<List<CategoryGroupEntity>>
+
     @Query("SELECT * FROM operations WHERE deleted = 0")
     fun observeOperations(): Flow<List<OperationEntity>>
 
@@ -306,6 +331,18 @@ interface BudgetDao {
 
     @Query("SELECT * FROM categories WHERE id = :id")
     suspend fun category(id: String): CategoryEntity?
+
+    @Query("SELECT * FROM category_groups")
+    suspend fun categoryGroupsAll(): List<CategoryGroupEntity>
+
+    @Query("SELECT * FROM category_groups WHERE id = :id")
+    suspend fun categoryGroup(id: String): CategoryGroupEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCategoryGroups(items: List<CategoryGroupEntity>)
+
+    @Query("DELETE FROM category_groups")
+    suspend fun deleteAllCategoryGroups()
 
     @Query("SELECT * FROM planned WHERE id = :id")
     suspend fun planned(id: String): PlannedEntity?
@@ -476,6 +513,7 @@ interface BudgetDao {
         MemberEntity::class,
         AccountEntity::class,
         CategoryEntity::class,
+        CategoryGroupEntity::class,
         OperationEntity::class,
         LimitEntity::class,
         SnapshotEntity::class,
@@ -487,7 +525,7 @@ interface BudgetDao {
         CreditEntity::class,
         AttachmentEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -518,6 +556,24 @@ abstract class AppDatabase : RoomDatabase() {
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 MIGRATION_2_3_SQL.forEach { db.execSQL(it) }
+            }
+        }
+
+        val MIGRATION_3_4_SQL: List<String> = listOf(
+            "CREATE TABLE IF NOT EXISTS category_groups (id TEXT NOT NULL PRIMARY KEY, householdId TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, iconKey TEXT NOT NULL DEFAULT 'folder', colorIdx INTEGER NOT NULL DEFAULT 0, sort INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0, updatedAt INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0)",
+            "ALTER TABLE categories ADD COLUMN groupId TEXT",
+            "ALTER TABLE categories ADD COLUMN iconKey TEXT NOT NULL DEFAULT 'star'",
+            "ALTER TABLE categories ADD COLUMN colorIdx INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE accounts ADD COLUMN iconKey TEXT NOT NULL DEFAULT 'wallet'",
+            "ALTER TABLE accounts ADD COLUMN colorIdx INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE accounts ADD COLUMN isReserve INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE operations ADD COLUMN isPenalty INTEGER NOT NULL DEFAULT 0",
+            "UPDATE accounts SET isReserve = 1 WHERE groupName IN ('RESERVE', 'INVESTMENTS', 'PROPERTY')",
+        )
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_3_4_SQL.forEach { db.execSQL(it) }
             }
         }
     }

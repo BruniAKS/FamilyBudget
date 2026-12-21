@@ -11,6 +11,7 @@ import ru.familybudget.core.model.Account
 import ru.familybudget.core.model.Attachment
 import ru.familybudget.core.model.Credit
 import ru.familybudget.core.model.Category
+import ru.familybudget.core.model.CategoryGroup
 import ru.familybudget.core.model.CategoryLimit
 import ru.familybudget.core.model.CategoryRule
 import ru.familybudget.core.model.ExcludedAccount
@@ -23,7 +24,6 @@ import ru.familybudget.core.text.Ru
 import java.time.YearMonth
 import javax.inject.Inject
 import javax.inject.Singleton
-
 data class Ledger(
     val ready: Boolean = false,
     val householdId: String = Ids.HOUSEHOLD,
@@ -31,6 +31,7 @@ data class Ledger(
     val members: List<Member> = emptyList(),
     val accounts: List<Account> = emptyList(),
     val categories: List<Category> = emptyList(),
+    val categoryGroups: List<CategoryGroup> = emptyList(),
     val operations: List<Operation> = emptyList(),
     val limits: List<CategoryLimit> = emptyList(),
     val snapshots: List<Snapshot> = emptyList(),
@@ -100,6 +101,14 @@ class Session @Inject constructor(dao: BudgetDao) {
             ledger.copy(
                 credits = credits.map { it.toDomain() },
                 attachments = attachments.groupBy { it.operationId }.mapValues { (_, rows) -> rows.map { it.toDomain() } },
+            )
+        }
+        .combine(dao.observeCategoryGroups()) { ledger, groups ->
+            ledger.copy(
+                categoryGroups = groups
+                    .filterNot { it.deleted }
+                    .map { it.toDomain() }
+                    .sortedWith(compareBy({ it.sort }, { it.name })),
             )
         }
         .stateIn(scope, SharingStarted.Eagerly, Ledger())

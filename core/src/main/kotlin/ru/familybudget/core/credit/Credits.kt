@@ -8,6 +8,9 @@ import java.time.LocalDate
 import kotlin.math.pow
 import kotlin.math.roundToLong
 
+fun termKindLabel(termMonths: Int): String =
+    if (termMonths <= 12) "Краткосрочный (до 1 года)" else "Долгосрочный (> 1 года)"
+
 object Credits {
     fun annuityPayment(principal: Long, annualRateBp: Int, termMonths: Int): Long {
         if (principal <= 0 || termMonths <= 0) return 0L
@@ -25,11 +28,16 @@ object Credits {
         return principal to interest
     }
 
+    /**
+     * Остаток долга. Штрафы/пени (isPenalty или principalKopecks == 0) — это расход,
+     * они не уменьшают основной долг.
+     */
     fun outstanding(credit: Credit, operations: List<Operation>, asOf: LocalDate = LocalDate.MAX): Long {
         if (credit.closed) return 0L
         val paid = operations.filter {
             it.status == OperationStatus.POSTED &&
                 it.creditId == credit.id &&
+                !it.isPenalty &&
                 !it.date.isAfter(asOf)
         }.sumOf { it.principalKopecks ?: 0L }
         return (credit.principalKopecks - paid).coerceAtLeast(0L)
@@ -38,11 +46,21 @@ object Credits {
     fun totalOutstanding(credits: List<Credit>, operations: List<Operation>, asOf: LocalDate): Long =
         credits.filter { !it.startDate.isAfter(asOf) }.sumOf { outstanding(it, operations, asOf) }
 
+    /** Все расходы по кредиту за период (включая штрафы). */
     fun paidInPeriod(creditId: String?, operations: List<Operation>, from: LocalDate, to: LocalDate): Long =
         creditExpenses(creditId, operations, from, to).sumOf { it.amountKopecks }
 
+    /** Проценты за период (штрафы не считаются процентами). */
     fun interestInPeriod(creditId: String?, operations: List<Operation>, from: LocalDate, to: LocalDate): Long =
-        creditExpenses(creditId, operations, from, to).sumOf { it.amountKopecks - (it.principalKopecks ?: 0L) }
+        creditExpenses(creditId, operations, from, to)
+            .filter { !it.isPenalty }
+            .sumOf { it.amountKopecks - (it.principalKopecks ?: 0L) }
+
+    /** Штрафы и пени за период. */
+    fun penaltiesInPeriod(creditId: String?, operations: List<Operation>, from: LocalDate, to: LocalDate): Long =
+        creditExpenses(creditId, operations, from, to)
+            .filter { it.isPenalty }
+            .sumOf { it.amountKopecks }
 
     private fun creditExpenses(creditId: String?, operations: List<Operation>, from: LocalDate, to: LocalDate) =
         operations.filter { op ->

@@ -70,12 +70,16 @@ import ru.familybudget.app.data.YandexDisk
 import ru.familybudget.app.ui.theme.LocalPalette
 import ru.familybudget.core.balance.Balances
 import ru.familybudget.core.credit.Credits
+import ru.familybudget.core.credit.termKindLabel
 import ru.familybudget.core.balance.shareLabel
 import ru.familybudget.core.exporting.CsvExport
 import ru.familybudget.core.exporting.ExportRow
 import ru.familybudget.core.model.CapitalGroup
 import ru.familybudget.core.model.CategoryKind
 import ru.familybudget.core.model.CategoryLimit
+import ru.familybudget.core.model.Credit
+import ru.familybudget.core.model.termKind
+import ru.familybudget.core.model.CreditTermKind
 import ru.familybudget.core.model.Operation
 import ru.familybudget.core.model.OperationStatus
 import ru.familybudget.core.model.OperationType
@@ -208,6 +212,7 @@ fun CapitalPreview(
                 Text("Обязательства", color = palette.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Text("долг 420 000 ₽", color = palette.negative, fontWeight = FontWeight.Bold)
                 Text("Ипотека · платёж 35 000 ₽ · 12 числа", color = palette.ink, modifier = Modifier.padding(top = 8.dp))
+                Text("Долгосрочный (>12 мес)", color = palette.muted, fontSize = 12.sp)
                 Text("остаток 420 000 ₽", color = palette.negative, fontSize = 13.sp)
                 Text("Платежи по кредитам за месяц: 35 000 ₽ (проценты 8 200 ₽)", color = palette.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
                 Text("Добавить кредит", color = palette.buttonInk, modifier = Modifier.padding(top = 8.dp).clip(RoundedCornerShape(14.dp)).background(palette.button).padding(horizontal = 12.dp, vertical = 8.dp))
@@ -385,6 +390,20 @@ private fun LimitCard(name: String, icon: String, color: Long, container: Long, 
 }
 
 @Composable
+private fun TermBadge(credit: Credit) {
+    val palette = LocalPalette.current
+    val short = credit.termKind == CreditTermKind.SHORT_TERM
+    val tint = if (short) palette.positive else palette.muted
+    Text(
+        if (short) "Краткосрочный (≤12 мес)" else "Долгосрочный (>12 мес)",
+        color = tint,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(top = 2.dp).clip(RoundedCornerShape(8.dp)).background(tint.copy(alpha = 0.14f)).padding(horizontal = 6.dp, vertical = 2.dp),
+    )
+}
+
+@Composable
 private fun ObligationsBlock(ledger: Ledger, month: YearMonth, onCredit: (String?) -> Unit) {
     val palette = LocalPalette.current
     val today = LocalDate.now()
@@ -394,11 +413,13 @@ private fun ObligationsBlock(ledger: Ledger, month: YearMonth, onCredit: (String
     val from = month.atDay(1)
     val paid = Credits.paidInPeriod(null, ledger.operations, from, asOf)
     val interest = Credits.interestInPeriod(null, ledger.operations, from, asOf)
+    val penalties = Credits.penaltiesInPeriod(null, ledger.operations, from, asOf)
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(palette.card).padding(16.dp)) {
         Text("Обязательства", color = palette.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Text("долг ${Kopecks(debt).formatRub()}", color = palette.negative, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
         Text(
-            "Платежи по кредитам за месяц: ${Kopecks(paid).formatRub()} (проценты ${Kopecks(interest).formatRub()})",
+            "Платежи по кредитам за месяц: ${Kopecks(paid).formatRub()} (проценты ${Kopecks(interest).formatRub()})" +
+                if (penalties > 0) ", пени ${Kopecks(penalties).formatRub()}" else "",
             color = palette.muted,
             fontSize = 13.sp,
             modifier = Modifier.padding(top = 4.dp),
@@ -412,6 +433,7 @@ private fun ObligationsBlock(ledger: Ledger, month: YearMonth, onCredit: (String
                 Column(Modifier.weight(1f)) {
                     Text(credit.name, color = palette.ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("платёж ${Kopecks(credit.paymentKopecks).formatRub()} · ${credit.paymentDay} числа", color = palette.muted, fontSize = 12.sp)
+                    TermBadge(credit)
                 }
                 Text(Kopecks(left).formatRub(), color = palette.negative, fontWeight = FontWeight.Bold)
             }
@@ -487,7 +509,41 @@ fun CapitalRoute(onAccounts: () -> Unit, onCredit: (String?) -> Unit = {}) {
                 modifier = Modifier.padding(top = 12.dp),
             )
         }
-        SectionTitle("Структура капитала", "Изменить", onAccounts)
+
+        val reserveAccounts = accounts.filter { it.isReserve }
+        val operationalAccounts = accounts.filter { !it.isReserve }
+        val reserveTotal = reserveAccounts.sumOf { balance(it.id, asOf) }
+
+        if (reserveAccounts.isNotEmpty()) {
+            SectionTitle("Резервный фонд", "Изменить", onAccounts)
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(palette.capitalBg).padding(16.dp)) {
+                Text(Kopecks(reserveTotal).formatRub(), color = palette.ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                reserveAccounts.forEach { account ->
+                    val bal = balance(account.id, asOf)
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CategoryIconBadge(account.iconKey, account.colorIdx, size = 30.dp)
+                        Text(account.name, color = palette.ink, fontSize = 14.sp, modifier = Modifier.weight(1f).padding(horizontal = 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(Kopecks(bal).formatRub(), color = palette.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+
+        if (operationalAccounts.isNotEmpty()) {
+            SectionTitle("Оперативные счета", "Изменить", onAccounts)
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(palette.card).padding(16.dp)) {
+                operationalAccounts.forEach { account ->
+                    val bal = balance(account.id, asOf)
+                    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CategoryIconBadge(account.iconKey, account.colorIdx, size = 30.dp)
+                        Text(account.name, color = palette.ink, fontSize = 14.sp, modifier = Modifier.weight(1f).padding(horizontal = 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(Kopecks(bal).formatRub(), color = palette.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+
+        SectionTitle("Структура капитала")
         val groupSums = CapitalGroup.entries.map { group ->
             group to accounts.filter { it.group == group }.sumOf { balance(it.id, asOf) }
         }

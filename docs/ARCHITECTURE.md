@@ -1,4 +1,4 @@
-# Архитектура Family Budget 1.1.0
+# Архитектура Family Budget 1.2.0
 
 ## Модули
 
@@ -28,7 +28,7 @@
 Таблицы: `meta`, `members`, `accounts`, `categories`, `operations`, `limits`, `snapshots`, `snapshot_lines`, `planned`, `occurrences`, `rules`, `credits`, `attachments`, `excluded`.
 
 - Схема экспортируется в `app/schemas/ru.familybudget.app.data.AppDatabase/3.json`.
-- Миграции: `MIGRATION_1_2`, `MIGRATION_2_3` (1.1.0: кредиты, фото к операциям, видимость плиток счетов и др.). Переход с 1.0.9 без потери данных проверяет `Migration23Test`.
+- Миграции: `MIGRATION_1_2`, `MIGRATION_2_3`, `MIGRATION_3_4` (1.2.0: `category_groups`, иконки/цвета, `isReserve` для Резервного фонда, `isPenalty` для пеней по кредитам; проверяется `Migration34Test`)` (1.2.0: кредиты, фото к операциям, видимость плиток счетов и др.). Переход с 1.0.9 без потери данных проверяет `Migration23Test`.
 - Доступ — через `BudgetDao`; `BudgetRepository` объединяет DAO, логику `:core` и отправку изменений в облако.
 
 ## Бэкапы и фото

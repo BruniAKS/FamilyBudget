@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -33,11 +32,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,6 +53,8 @@ import ru.familybudget.app.data.MonthStore
 import ru.familybudget.app.data.Session
 import ru.familybudget.app.data.SettingsStore
 import ru.familybudget.app.ui.theme.LocalPalette
+import ru.familybudget.core.model.CategoryKind
+import ru.familybudget.core.model.Operation
 import ru.familybudget.core.model.OperationStatus
 import ru.familybudget.core.model.OperationType
 import ru.familybudget.core.money.Kopecks
@@ -61,8 +64,6 @@ import ru.familybudget.core.text.Ru
 import java.time.LocalDate
 import java.time.YearMonth
 import javax.inject.Inject
-
-private val Hues = listOf(0xFF2F6BFF, 0xFFFF8A1E, 0xFF21A35A, 0xFFE23B3B, 0xFF7A4DFF, 0xFF14B8C4, 0xFFE6C200, 0xFFE23D8C)
 
 @HiltViewModel
 class ReportsHubViewModel @Inject constructor(
@@ -127,18 +128,106 @@ fun ReportsHubBody(
     Column(Modifier.fillMaxSize().background(palette.page).verticalScroll(rememberScrollState()).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("‹", color = palette.ink, fontSize = 28.sp, modifier = Modifier.clickable(onClick = onBack).padding(end = 8.dp))
-            val tabs = if (kind == OperationType.EXPENSE) listOf("Отчёт", "Бюджет") else listOf("Отчёт")
-            tabs.forEachIndexed { index, label ->
+            listOf("Отчёт", "Бюджет").forEachIndexed { index, label ->
                 Text(
                     label,
                     color = if (tab == index) palette.buttonInk else palette.ink,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(end = 8.dp).clip(RoundedCornerShape(14.dp)).background(if (tab == index) palette.button else palette.card).clickable { onTab(index) }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(end = 8.dp).clip(RoundedCornerShape(14.dp))
+                        .background(if (tab == index) palette.button else palette.card)
+                        .clickable { onTab(index) }.padding(horizontal = 12.dp, vertical = 8.dp),
                 )
             }
         }
-        if (tab == 0 || kind != OperationType.EXPENSE) ReportPage(ledger, kind, month, startDay, scale, accountId, onScale, onShift, onAccount)
-        else BudgetPage(ledger, month, startDay, onShift, onLimit, onCopy)
+        if (tab == 0) ReportPage(ledger, kind, month, startDay, scale, accountId, onScale, onShift, onAccount)
+        else BudgetPage(ledger, kind, month, startDay, onShift, onLimit, onCopy)
+    }
+}
+
+private data class Bucket(
+    val key: String,
+    val name: String,
+    val iconKey: String,
+    val colorIdx: Int,
+    val groupId: String?,
+    val amount: Long,
+)
+
+private fun buildBuckets(ledger: Ledger, ops: List<Operation>, byGroup: Boolean): List<Bucket> {
+    val map = LinkedHashMap<String, Bucket>()
+    ops.forEach { op ->
+        val cat = ledger.categories.firstOrNull { it.id == op.categoryId }
+        val grp = if (byGroup) cat?.groupId?.let { gid -> ledger.categoryGroups.firstOrNull { it.id == gid } } else null
+        val b = when {
+            grp != null -> Bucket("g:${grp.id}", grp.name, grp.iconKey, grp.colorIdx, grp.id, 0L)
+            cat != null -> Bucket("c:${cat.id}", cat.name, cat.iconKey, cat.colorIdx, null, 0L)
+            else -> Bucket("none", "—", "star", 0, null, 0L)
+        }
+        val prev = map[b.key] ?: b
+        map[b.key] = prev.copy(amount = prev.amount + op.amountKopecks)
+    }
+    return map.values.sortedByDescending { it.amount }
+}
+
+@Composable
+private fun Donut(buckets: List<Bucket>, total: Long, centerText: String) {
+    val palette = LocalPalette.current
+    val colors = buckets.map { PaletteColors.colorFor(it.colorIdx) }
+    val empty = palette.line
+    Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(160.dp)) {
+            val w = 22.dp.toPx()
+            val stroke = Stroke(w)
+            val tl = Offset(w / 2, w / 2)
+            val sz = Size(size.width - w, size.height - w)
+            if (total <= 0L) drawArc(empty, 0f, 360f, false, topLeft = tl, size = sz, style = stroke)
+            else {
+                var start = -90f
+                buckets.forEachIndexed { i, b ->
+                    val sweep = 360f * b.amount / total
+                    drawArc(colors[i], start, (sweep - 1f).coerceAtLeast(0.5f), false, topLeft = tl, size = sz, style = stroke)
+                    start += sweep
+                }
+            }
+        }
+        Text(centerText, color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+            maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 50.dp))
+    }
+    // подписи крупных долей
+    if (total > 0) {
+        buckets.filter { it.amount * 100 / total >= 8 }.forEachIndexed { _, b ->
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 1.dp)) {
+                Box(Modifier.size(10.dp).clip(RoundedCornerShape(5.dp)).background(PaletteColors.colorFor(b.colorIdx)))
+                Text("  ${b.name} · ${b.amount * 100 / total}%", color = palette.muted, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BucketList(buckets: List<Bucket>, total: Long, onOpen: (Bucket) -> Unit) {
+    val palette = LocalPalette.current
+    val max = buckets.maxOfOrNull { it.amount } ?: 1L
+    buckets.forEach { b ->
+        val pct = if (total == 0L) 0 else b.amount * 100 / total
+        val isGroup = b.groupId != null
+        Row(
+            Modifier.fillMaxWidth().clickable(enabled = isGroup) { onOpen(b) }.padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CategoryIconBadge(b.iconKey, b.colorIdx, isGroup = isGroup, size = 36.dp)
+            Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(b.name, color = palette.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    if (isGroup) Text(" (группа)", color = palette.muted, fontSize = 11.sp)
+                }
+                Box(Modifier.padding(top = 4.dp).fillMaxWidth((b.amount.toFloat() / max).coerceIn(0.03f, 1f)).height(8.dp)
+                    .clip(RoundedCornerShape(4.dp)).background(PaletteColors.colorFor(b.colorIdx)))
+            }
+            Text("$pct%", color = palette.muted, fontSize = 12.sp)
+            Text(Kopecks(b.amount).formatRub(), color = palette.ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 8.dp))
+            if (isGroup) Icon(Icons.Outlined.ChevronRight, null, tint = palette.muted, modifier = Modifier.size(18.dp))
+        }
     }
 }
 
@@ -155,26 +244,34 @@ private fun ReportPage(
     onAccount: (String?) -> Unit,
 ) {
     val palette = LocalPalette.current
+    var drill by remember { mutableStateOf<String?>(null) }
     val range = when (scale) {
         0 -> LocalDate.now() to LocalDate.now()
         2 -> LocalDate.of(month.year, 1, 1) to LocalDate.of(month.year, 12, 31)
         else -> Periods.budgetMonth(month, startDay)
     }
-    val ops = ledger.operations.filter {
+    val allOps = ledger.operations.filter {
         it.status == OperationStatus.POSTED && it.type == kind && !it.date.isBefore(range.first) && !it.date.isAfter(range.second) &&
             (accountId == null || it.accountId == accountId)
     }
+    val drillGroup = ledger.categoryGroups.firstOrNull { it.id == drill }
+    val ops = if (drillGroup != null) {
+        allOps.filter { op -> ledger.categories.firstOrNull { it.id == op.categoryId }?.groupId == drillGroup.id }
+    } else allOps
     val total = ops.sumOf { it.amountKopecks }
     val days = java.time.temporal.ChronoUnit.DAYS.between(range.first, range.second).coerceAtLeast(1)
-    val byCat = ops.groupBy { it.categoryId }.mapValues { it.value.sumOf { op -> op.amountKopecks } }.entries.sortedByDescending { it.value }
+    val buckets = buildBuckets(ledger, ops, drillGroup == null)
+
     Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(0 to "День", 1 to "Месяц", 2 to "Год").forEach { (value, label) ->
-            Text(label, color = if (scale == value) palette.buttonInk else palette.ink, modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(if (scale == value) palette.button else palette.card).clickable { onScale(value) }.padding(horizontal = 10.dp, vertical = 6.dp))
+            Text(label, color = if (scale == value) palette.buttonInk else palette.ink,
+                modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(if (scale == value) palette.button else palette.card)
+                    .clickable { onScale(value) }.padding(horizontal = 10.dp, vertical = 6.dp))
         }
     }
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Outlined.ChevronLeft, "Назад", tint = palette.ink, modifier = Modifier.clickable { onShift(if (scale == 2) -12 else -1) })
-        Text(Ru.monthTitle(month), color = palette.ink, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Text(Ru.monthTitle(month), color = palette.ink, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
         Icon(Icons.Outlined.ChevronRight, "Вперёд", tint = palette.ink, modifier = Modifier.clickable { onShift(if (scale == 2) 12 else 1) })
     }
     var pick by remember { mutableStateOf(false) }
@@ -190,99 +287,125 @@ private fun ReportPage(
             }
         })
     }
-    Text(if (kind == OperationType.INCOME) "Всего получено: ${Kopecks(total).formatRub()}" else "Всего потрачено: ${Kopecks(total).formatRub()}", color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+    if (drillGroup != null) {
+        Row(Modifier.padding(top = 12.dp).clickable { drill = null }, verticalAlignment = Alignment.CenterVertically) {
+            Text("← Все категории", color = palette.ink, fontWeight = FontWeight.Bold)
+        }
+        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            CategoryIconBadge(drillGroup.iconKey, drillGroup.colorIdx, isGroup = true, size = 36.dp)
+            Text(drillGroup.name, color = palette.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp))
+        }
+    }
+    val head = if (drillGroup != null) "Группа: " else if (kind == OperationType.INCOME) "Всего получено: " else "Всего потрачено: "
+    Text(head + Kopecks(total).formatRub(), color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
     Text("среднее: ${Kopecks(total / days).formatRub()} в день", color = palette.muted, fontSize = 13.sp)
-    Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(160.dp)) {
-            val stroke = Stroke(22.dp.toPx(), cap = StrokeCap.Butt)
-            if (total == 0L) drawArc(Color(0xFFD9D3C8), 0f, 360f, false, style = stroke)
-            else {
-                var start = -90f
-                byCat.forEachIndexed { index, entry ->
-                    val sweep = 360f * entry.value / total
-                    drawArc(Color(Hues[index % Hues.size]), start, sweep, false, style = stroke, size = Size(size.width, size.height))
-                    start += sweep
-                }
-            }
-        }
-    }
-    val max = byCat.maxOfOrNull { it.value } ?: 1L
-    byCat.forEachIndexed { index, (id, value) ->
-        val category = ledger.categories.firstOrNull { it.id == id }
-        val pct = if (total == 0L) 0 else value * 100 / total
-        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(10.dp).clip(CircleShape).background(Color(Hues[index % Hues.size])))
-            Box(Modifier.padding(horizontal = 8.dp).weight(1f)) {
-                Box(Modifier.fillMaxWidth((value.toFloat() / max).coerceIn(0.05f, 1f)).height(8.dp).clip(RoundedCornerShape(4.dp)).background(Color(Hues[index % Hues.size])))
-            }
-            Text("${pct}%", color = palette.muted, fontSize = 12.sp)
-            Text(category?.name ?: "—", color = palette.ink, modifier = Modifier.padding(start = 6.dp).weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(Kopecks(value).formatRub(), color = palette.ink, fontWeight = FontWeight.SemiBold)
-        }
-    }
+    Donut(buckets, total, buckets.firstOrNull()?.name ?: "")
+    BucketList(buckets, total) { b -> drill = b.groupId }
 }
 
+private data class LimitItem(
+    val limitKey: String,
+    val name: String,
+    val iconKey: String,
+    val colorIdx: Int,
+    val isGroup: Boolean,
+    val groupId: String?,
+    val spent: Long,
+)
+
 @Composable
-private fun BudgetPage(ledger: Ledger, month: YearMonth, startDay: Int, onShift: (Long) -> Unit, onLimit: (String, String) -> Unit, onCopy: () -> Unit) {
+private fun BudgetPage(
+    ledger: Ledger,
+    kind: OperationType,
+    month: YearMonth,
+    startDay: Int,
+    onShift: (Long) -> Unit,
+    onLimit: (String, String) -> Unit,
+    onCopy: () -> Unit,
+) {
     val palette = LocalPalette.current
+    var drill by remember { mutableStateOf<String?>(null) }
+    val ck = if (kind == OperationType.INCOME) CategoryKind.INCOME else CategoryKind.EXPENSE
     val range = Periods.budgetMonth(month, startDay)
     val limits = ledger.limits.filter { it.yearMonth == month.toString() && it.limitKopecks > 0 }
-    val limited = limits.map { it.categoryId }.toSet()
-    val ops = ledger.operations.filter { it.status == OperationStatus.POSTED && it.type == OperationType.EXPENSE && !it.date.isBefore(range.first) && !it.date.isAfter(range.second) }
-    val spentLimited = ops.filter { it.categoryId in limited }.sumOf { it.amountKopecks }
-    val open = ops.filter { it.categoryId !in limited }.sumOf { it.amountKopecks }
-    val cap = limits.sumOf { it.limitKopecks }
+    fun limitOf(key: String) = limits.firstOrNull { it.categoryId == key }?.limitKopecks ?: 0L
+    val ops = ledger.operations.filter {
+        it.status == OperationStatus.POSTED && it.type == kind && !it.date.isBefore(range.first) && !it.date.isAfter(range.second)
+    }
+    val groups = ledger.categoryGroups.filter { it.kind == ck && !it.archived }
+    val groupIds = groups.map { it.id }.toSet()
+    val cats = ledger.categories.filter { it.kind == ck && !it.archived }
+    fun spentCat(id: String) = ops.filter { it.categoryId == id }.sumOf { it.amountKopecks }
+    fun spentGroup(gid: String) = cats.filter { it.groupId == gid }.sumOf { spentCat(it.id) }
+
+    val top = groups.map { g -> LimitItem("group:${g.id}", g.name, g.iconKey, g.colorIdx, true, g.id, spentGroup(g.id)) } +
+        cats.filter { it.groupId == null || it.groupId !in groupIds }
+            .map { c -> LimitItem(c.id, c.name, c.iconKey, c.colorIdx, false, null, spentCat(c.id)) }
+    val drillGroup = groups.firstOrNull { it.id == drill }
+
+    val cap = top.sumOf { limitOf(it.limitKey) }
+    val spentLimited = top.filter { limitOf(it.limitKey) > 0 }.sumOf { it.spent }
+
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
         Icon(Icons.Outlined.ChevronLeft, null, tint = palette.ink, modifier = Modifier.clickable { onShift(-1) })
-        Text(Ru.monthTitle(month), modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontWeight = FontWeight.Bold, color = palette.ink)
+        Text(Ru.monthTitle(month), modifier = Modifier.weight(1f), textAlign = TextAlign.Center, fontWeight = FontWeight.Bold, color = palette.ink)
         Icon(Icons.Outlined.ChevronRight, null, tint = palette.ink, modifier = Modifier.clickable { onShift(1) })
     }
     Text("Бюджет ${Kopecks(cap).formatRub()} · Потрачено ${Kopecks(spentLimited).formatRub()} · Осталось ${Kopecks(cap - spentLimited).formatRub()}", color = palette.ink, modifier = Modifier.padding(top = 8.dp))
-    if (open > 0) Text("без лимита: ${Kopecks(open).formatRub()}", color = palette.muted, fontSize = 13.sp)
-    val categories = ledger.categories.filter { it.kind == ru.familybudget.core.model.CategoryKind.EXPENSE && !it.archived }
-    categories.chunked(3).forEach { row ->
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            row.forEach { category ->
-                val spent = ops.filter { it.categoryId == category.id }.sumOf { it.amountKopecks }
-                val limit = limits.firstOrNull { it.categoryId == category.id }?.limitKopecks ?: 0L
-                BudgetRing(category.name, category.icon, spent, limit, Modifier.weight(1f)) { raw -> onLimit(category.id, raw) }
-            }
-            repeat(3 - row.size) { Box(Modifier.weight(1f)) }
+
+    if (drillGroup != null) {
+        Text("← Все категории", color = palette.ink, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp).clickable { drill = null })
+        val self = LimitItem("group:${drillGroup.id}", drillGroup.name + " (всего)", drillGroup.iconKey, drillGroup.colorIdx, true, null, spentGroup(drillGroup.id))
+        LimitRow(self, limitOf(self.limitKey), false, {}, onLimit)
+        cats.filter { it.groupId == drillGroup.id }.forEach { c ->
+            val item = LimitItem(c.id, c.name, c.iconKey, c.colorIdx, false, null, spentCat(c.id))
+            LimitRow(item, limitOf(c.id), false, {}, onLimit)
+        }
+    } else {
+        top.forEach { item ->
+            LimitRow(item, limitOf(item.limitKey), item.isGroup, { drill = item.groupId }, onLimit)
         }
     }
-    Text("Скопировать с прошлого месяца", color = palette.buttonInk, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp).clip(RoundedCornerShape(16.dp)).background(palette.button).clickable(onClick = onCopy).padding(12.dp))
+    Text("Скопировать с прошлого месяца", color = palette.buttonInk, fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(top = 12.dp).clip(RoundedCornerShape(16.dp)).background(palette.button).clickable(onClick = onCopy).padding(12.dp))
 }
 
 @Composable
-private fun BudgetRing(name: String, icon: String, spent: Long, limit: Long, modifier: Modifier, onSet: (String) -> Unit) {
+private fun LimitRow(item: LimitItem, limit: Long, chevron: Boolean, onOpen: () -> Unit, onLimit: (String, String) -> Unit) {
     val palette = LocalPalette.current
-    val over = limit > 0 && spent > limit
-    val left = limit - spent
-    val ratio = if (limit == 0L) 0f else (spent.toFloat() / limit).coerceIn(0f, 1f)
     var edit by remember { mutableStateOf(false) }
-    var raw by remember { mutableStateOf(if (limit == 0L) "" else (limit / 100).toString()) }
-    Column(modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xFFF6E7D4)).clickable { edit = true }.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(if (limit == 0L) "—" else Kopecks(spent).formatRub(), color = Color(0xFFE06A3A), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        Text(if (limit == 0L) "задать" else Kopecks(left).formatRub(), color = if (over) Color(0xFFC62828) else Color(0xFF1E8E4E), fontSize = 11.sp, maxLines = 1)
-        Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.size(60.dp)) {
-                drawArc(Color(0xFF1A1816).copy(alpha = 0.25f), 0f, 360f, false, style = Stroke(6.dp.toPx(), cap = StrokeCap.Round))
-                drawArc(if (over) Color(0xFFC62828) else Color(0xFF2F6BFF), -90f, 360f * ratio, false, style = Stroke(6.dp.toPx(), cap = StrokeCap.Round))
+    var raw by remember(limit) { mutableStateOf(if (limit == 0L) "" else (limit / 100).toString()) }
+    val over = limit > 0 && item.spent > limit
+    val ratio = if (limit == 0L) 0f else (item.spent.toFloat() / limit).coerceIn(0f, 1f)
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(16.dp)).background(palette.card)
+            .clickable(enabled = chevron, onClick = onOpen).padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CategoryIconBadge(item.iconKey, item.colorIdx, isGroup = item.isGroup, size = 40.dp)
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+            Text(item.name, color = palette.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Box(Modifier.padding(vertical = 4.dp).fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(palette.line)) {
+                Box(Modifier.fillMaxWidth(ratio).height(6.dp).background(if (over) palette.negative else PaletteColors.colorFor(item.colorIdx)))
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(iconFor(icon), null, tint = Color(0xFF1A1816), modifier = Modifier.size(14.dp))
-                Text(if (limit == 0L) "0%" else "${(spent * 100 / limit)}%", color = Color(0xFF1A1816), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-            }
+            Text(
+                if (limit == 0L) "Потрачено ${Kopecks(item.spent).formatRub()} · лимит не задан"
+                else "${Kopecks(item.spent).formatRub()} из ${Kopecks(limit).formatRub()}",
+                color = if (over) palette.negative else palette.muted, fontSize = 12.sp,
+            )
         }
-        FitLabel(shortCategoryName(name), color = Color(0xFF1A1816))
-        Text(if (limit == 0L) "лимит не задан" else Kopecks(limit).formatRub(), color = Color(0xFF1A1816), fontSize = 11.sp, maxLines = 1)
+        Text(
+            if (limit == 0L) "Задать" else "Изменить", color = palette.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(palette.page).clickable { edit = true }.padding(horizontal = 8.dp, vertical = 6.dp),
+        )
+        if (chevron) Icon(Icons.Outlined.ChevronRight, null, tint = palette.muted, modifier = Modifier.size(18.dp))
     }
     if (edit) {
         AlertDialog(
             onDismissRequest = { edit = false },
-            title = { Text(name) },
+            title = { Text(item.name) },
             text = { OutlinedTextField(raw, { raw = it.filter { ch -> ch.isDigit() } }, label = { Text("Лимит, ₽") }, singleLine = true) },
-            confirmButton = { TextButton(onClick = { onSet(raw); edit = false }) { Text("Сохранить") } },
+            confirmButton = { TextButton(onClick = { onLimit(item.limitKey, raw); edit = false }) { Text("Сохранить") } },
             dismissButton = { TextButton(onClick = { edit = false }) { Text("Отмена") } },
         )
     }

@@ -15,11 +15,15 @@ if (file("google-services.json").exists()) {
 }
 
 val signingPropertiesFile = file("signing/signing.properties")
+val isReleaseBuildRequested = gradle.startParameter.taskNames.any {
+    it.contains("Release", ignoreCase = true) || it.contains("verifyReleaseCert", ignoreCase = true)
+}
 val signingProperties = Properties().apply {
-    if (!signingPropertiesFile.isFile) {
+    if (signingPropertiesFile.isFile) {
+        signingPropertiesFile.inputStream().use { load(it) }
+    } else if (isReleaseBuildRequested) {
         error("Missing $signingPropertiesFile. Release builds sign only with app/signing/familybudget.jks.")
     }
-    signingPropertiesFile.inputStream().use { load(it) }
 }
 
 fun signingProperty(name: String): String =
@@ -31,11 +35,13 @@ android {
     compileSdk = 35
 
     signingConfigs {
-        create("release") {
-            storeFile = file("signing/${signingProperty("storeFile")}")
-            storePassword = signingProperty("storePassword")
-            keyAlias = signingProperty("keyAlias")
-            keyPassword = signingProperty("keyPassword")
+        if (signingPropertiesFile.isFile) {
+            create("release") {
+                storeFile = file("signing/${signingProperty("storeFile")}")
+                storePassword = signingProperty("storePassword")
+                keyAlias = signingProperty("keyAlias")
+                keyPassword = signingProperty("keyPassword")
+            }
         }
     }
 
@@ -43,8 +49,8 @@ android {
         applicationId = "ru.familybudget.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.1.0"
+        versionCode = 12
+        versionName = "1.2.0"
         buildConfigField(
             "boolean",
             "FIREBASE_ENABLED",
@@ -60,7 +66,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
@@ -129,7 +135,7 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
-val expectedReleaseCertSha256 = file("signing/cert-sha256.txt").readText().trim().lowercase().replace(":", "")
+val expectedReleaseCertFile = file("signing/cert-sha256.txt")
 val releaseSdkDirectory = android.sdkDirectory
 val releaseApk = layout.buildDirectory.file("outputs/apk/release/app-release.apk")
 
@@ -158,6 +164,8 @@ tasks.register("verifyReleaseCert") {
             ?.get(1)
             ?.lowercase()
             ?: throw GradleException("No SHA-256 digest in apksigner output:\n$output")
+        if (!expectedReleaseCertFile.isFile) throw GradleException("Missing $expectedReleaseCertFile")
+        val expectedReleaseCertSha256 = expectedReleaseCertFile.readText().trim().lowercase().replace(":", "")
         if (actual != expectedReleaseCertSha256) {
             throw GradleException(
                 "Release APK certificate SHA-256 is $actual, expected $expectedReleaseCertSha256. " +

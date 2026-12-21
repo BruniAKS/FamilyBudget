@@ -23,6 +23,8 @@ enum class CategoryKind { EXPENSE, INCOME }
 
 enum class RuleKind { MCC, MERCHANT, BANK_CATEGORY }
 
+enum class CreditTermKind { SHORT_TERM, LONG_TERM }
+
 data class Member(
     val id: String,
     val displayName: String,
@@ -43,6 +45,19 @@ data class Account(
     val archived: Boolean,
     val showOnExpenses: Boolean = true,
     val sort: Int = 0,
+    val iconKey: String = "wallet",
+    val colorIdx: Int = 0,
+    val isReserve: Boolean = (group == CapitalGroup.RESERVE || group == CapitalGroup.INVESTMENTS || group == CapitalGroup.PROPERTY),
+)
+
+data class CategoryGroup(
+    val id: String,
+    val name: String,
+    val kind: CategoryKind,
+    val iconKey: String = "folder",
+    val colorIdx: Int = 0,
+    val sort: Int = 0,
+    val archived: Boolean = false,
 )
 
 data class Category(
@@ -55,6 +70,9 @@ data class Category(
     val container: Long,
     val archived: Boolean,
     val sort: Int,
+    val groupId: String? = null,
+    val iconKey: String = "star",
+    val colorIdx: Int = 0,
 )
 
 data class Operation(
@@ -77,6 +95,7 @@ data class Operation(
     val linkedOperationId: String? = null,
     val creditId: String? = null,
     val principalKopecks: Long? = null,
+    val isPenalty: Boolean = false,
 )
 
 data class CategoryLimit(
@@ -135,6 +154,9 @@ data class Credit(
     val comment: String,
     val closed: Boolean = false,
 )
+
+val Credit.termKind: CreditTermKind
+    get() = if (termMonths <= 12) CreditTermKind.SHORT_TERM else CreditTermKind.LONG_TERM
 
 data class Attachment(
     val id: String,

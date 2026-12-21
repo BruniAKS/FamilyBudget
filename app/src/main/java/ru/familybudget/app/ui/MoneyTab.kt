@@ -1,5 +1,6 @@
 package ru.familybudget.app.ui
 
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -21,20 +22,25 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PieChart
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,20 +69,21 @@ import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import android.graphics.BitmapFactory
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import ru.familybudget.app.data.BudgetRepository
+import ru.familybudget.app.data.ButtonShape
 import ru.familybudget.app.data.Ledger
 import ru.familybudget.app.data.Session
 import ru.familybudget.app.data.SettingsStore
+import ru.familybudget.app.ui.theme.LocalButtonShape
 import ru.familybudget.app.ui.theme.LocalPalette
 import ru.familybudget.core.balance.Balances
 import ru.familybudget.core.category.CategoryRank
 import ru.familybudget.core.category.Taxonomy
 import ru.familybudget.core.model.Account
 import ru.familybudget.core.model.CapitalGroup
+import ru.familybudget.core.model.Category
 import ru.familybudget.core.model.CategoryKind
 import ru.familybudget.core.model.Operation
 import ru.familybudget.core.model.OperationStatus
@@ -112,11 +119,20 @@ class MoneyTabViewModel @Inject constructor(
             onDone(id)
         }
     }
+    fun createCategory(name: String, kind: CategoryKind) = viewModelScope.launch {
+        repository.saveCategory(null, name, kind, null, IconCatalog.defaultIconFor(name), 0)
+    }
     fun remove(id: String) = viewModelScope.launch { repository.deleteOperation(id) }
     fun restore(id: String) = viewModelScope.launch { repository.restoreOperation(id) }
     fun move(id: String, date: LocalDate) = viewModelScope.launch { repository.moveOperationDate(id, date) }
     fun attach(operationId: String, path: String) = viewModelScope.launch { repository.addAttachment(operationId, path) }
     fun dropPhoto(id: String) = viewModelScope.launch { repository.deleteAttachment(id) }
+}
+
+private fun kopecksToExpr(k: Long): String {
+    val whole = k / 100
+    val frac = k % 100
+    return if (frac == 0L) whole.toString() else "$whole,${"%02d".format(frac)}"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -152,26 +168,33 @@ fun MoneyTabRoute(
                 ?: visible.firstOrNull()?.id
         }
     }
+    val pick: (String) -> Unit = pick@{ categoryId ->
+        val accountId = active ?: return@pick
+        val amount = AmountExpr.evaluateKopecks(expression) ?: return@pick
+        if (amount <= 0) return@pick
+        if (kind == OperationType.INCOME && categoryId == Taxonomy.INVEST_WITHDRAW) {
+            invest = true
+        } else {
+            vm.save(kind, amount, categoryId, accountId, comment) {
+                saved = it
+                expression = ""
+                comment = ""
+            }
+        }
+    }
     MoneyTabBody(
         ledger, kind, active, expression, comment, saved,
         onReports = onReports,
         onActive = { active = it },
-        onKey = { expression = AmountExpr.push(expression, it) },
-        onComment = { comment = it },
-        onCategory = { categoryId ->
-            val accountId = active ?: return@MoneyTabBody
-            val amount = AmountExpr.evaluateKopecks(expression) ?: return@MoneyTabBody
-            if (amount <= 0) return@MoneyTabBody
-            if (kind == OperationType.INCOME && categoryId == Taxonomy.INVEST_WITHDRAW) {
-                invest = true
+        onKey = { key ->
+            if (key == "=") {
+                AmountExpr.evaluateKopecks(expression)?.let { expression = kopecksToExpr(it) }
             } else {
-                vm.save(kind, amount, categoryId, accountId, comment) {
-                    saved = it
-                    expression = ""
-                    comment = ""
-                }
+                expression = AmountExpr.push(expression, key)
             }
         },
+        onComment = { comment = it },
+        onCategory = pick,
         onUndo = { saved?.let { vm.remove(it) }; saved = null },
         onOpen = onOpen,
         onDelete = { id -> vm.remove(id); onMessage("Удалено") },
@@ -216,16 +239,16 @@ fun MoneyTabRoute(
             dismissButton = { TextButton(onClick = { invest = false }) { Text("Отмена") } },
         )
     }
-    if (search || all) {
-        CategorySheet(ledger, kind, search, { search = false; all = false }) { categoryId ->
-            search = false
-            all = false
-            val accountId = active ?: return@CategorySheet
-            val amount = AmountExpr.evaluateKopecks(expression) ?: return@CategorySheet
-            if (amount <= 0) return@CategorySheet
-            if (kind == OperationType.INCOME && categoryId == Taxonomy.INVEST_WITHDRAW) invest = true
-            else vm.save(kind, amount, categoryId, accountId, comment) { saved = it; expression = ""; comment = "" }
-        }
+    if (all) {
+        AllCategoriesSheet(
+            ledger, kind,
+            onDismiss = { all = false },
+            onPick = { all = false; pick(it) },
+            onCreate = { name, k -> vm.createCategory(name, k) },
+        )
+    }
+    if (search) {
+        SearchDialog(ledger, kind, { search = false }) { search = false; pick(it) }
     }
     photoFor?.let { opId ->
         PhotoSheet(ledger, opId, { photoFor = null }, { vm.dropPhoto(it) }) { path -> vm.attach(opId, path) }
@@ -287,12 +310,11 @@ fun MoneyTabBody(
     val accounts = visibleAccounts(ledger)
     val amount = AmountExpr.evaluateKopecks(expression)
     val ready = amount != null && amount > 0
-    val kindCategories = ledger.categories.filter { !it.archived && it.kind == if (kind == OperationType.INCOME) CategoryKind.INCOME else CategoryKind.EXPENSE }
-    val quick = CategoryRank.quick(kindCategories, ledger.operations, if (kind == OperationType.INCOME) CategoryKind.INCOME else CategoryKind.EXPENSE, 6)
+    val ck = if (kind == OperationType.INCOME) CategoryKind.INCOME else CategoryKind.EXPENSE
+    val kindCategories = ledger.categories.filter { !it.archived && it.kind == ck }
+    val quick = CategoryRank.quick(kindCategories, ledger.operations, ck, 6)
     val ops = ledger.operations.filter { it.status == OperationStatus.POSTED && it.type == kind }
         .sortedWith(compareByDescending<Operation> { it.date }.thenByDescending { it.recordedAt })
-    val green = if (palette.dark) Color(0xFF2FA866) else Color(0xFF1E8E4E)
-    val blue = Color(0xFF2F6BFF)
     Column(Modifier.fillMaxSize().background(palette.page).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(if (kind == OperationType.INCOME) "Доходы" else "Расходы", color = palette.ink, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -318,33 +340,71 @@ fun MoneyTabBody(
                 }
             }
         }
-        val shown = if (expression.isBlank()) "0 ₽" else AmountExpr.evaluateKopecks(expression)?.let { Kopecks(it).formatRub() } ?: expression
-        Text(shown, color = palette.ink, fontSize = 36.sp, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), textAlign = TextAlign.Center, maxLines = 1)
-        Keypad(if (kind == OperationType.INCOME) green else blue, onKey)
+        val hasOp = AmountExpr.hasOperator(expression)
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (expression.isBlank()) "0" else expression,
+                    color = palette.ink, fontSize = 32.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (hasOp && amount != null) {
+                    Text(Kopecks(amount).formatRub(), color = palette.muted, fontSize = 14.sp, textAlign = TextAlign.End, modifier = Modifier.fillMaxWidth())
+                }
+            }
+            val shape = if (LocalButtonShape.current == ButtonShape.ROUND) CircleShape else RoundedCornerShape(12.dp)
+            Box(
+                Modifier.padding(start = 8.dp).size(44.dp).clip(shape)
+                    .background(if (hasOp) palette.button else palette.calcOpKey)
+                    .clickable(enabled = hasOp) { onKey("=") },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("=", color = if (hasOp) palette.buttonInk else palette.muted, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Keypad(kind == OperationType.INCOME, onKey)
         if (ready) {
             OutlinedTextField(comment, onComment, label = { Text("Комментарий") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true)
-            val tiles = listOf<Pair<String, String?>>("Все категории" to null, "Быстрый поиск" to null) + quick.map { it.name to it.id }
-            tiles.chunked(4).forEach { row ->
-                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    row.forEach { (label, id) ->
-                        val category = quick.firstOrNull { it.id == id }
-                        Column(
-                            Modifier.weight(1f).height(64.dp).clip(RoundedCornerShape(14.dp)).background(Color(category?.container ?: 0xFFECE7E0)).clickable {
-                                when (label) {
-                                    "Все категории" -> onAll()
-                                    "Быстрый поиск" -> onSearch()
-                                    else -> id?.let(onCategory)
+        }
+        val groupName: (Category) -> String? = { c -> c.groupId?.let { gid -> ledger.categoryGroups.firstOrNull { it.id == gid }?.name } }
+        val tileCount = 2 + quick.size
+        val rows = (0 until tileCount).toList().chunked(4)
+        rows.forEach { row ->
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { idx ->
+                    Column(
+                        Modifier.weight(1f).height(80.dp).clip(RoundedCornerShape(14.dp)).background(palette.card).clickable {
+                            when (idx) {
+                                0 -> onAll()
+                                1 -> onSearch()
+                                else -> onCategory(quick[idx - 2].id)
+                            }
+                        }.padding(4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        when (idx) {
+                            0 -> {
+                                Icon(Icons.Outlined.GridView, null, tint = palette.ink, modifier = Modifier.size(34.dp))
+                                Text("Все статьи", color = palette.ink, fontSize = 11.sp, maxLines = 1, fontWeight = FontWeight.SemiBold)
+                            }
+                            1 -> {
+                                Icon(Icons.Outlined.Search, null, tint = palette.ink, modifier = Modifier.size(34.dp))
+                                Text("Быстрый поиск", color = palette.ink, fontSize = 10.sp, maxLines = 1, fontWeight = FontWeight.SemiBold)
+                            }
+                            else -> {
+                                val cat = quick[idx - 2]
+                                CategoryIconBadge(if (cat.iconKey == "star") IconCatalog.defaultIconFor(cat.name) else cat.iconKey, if (cat.colorIdx == 0) (cat.name.hashCode().and(0x7fffffff) % PaletteColors.all.size) else cat.colorIdx, size = 34.dp)
+                                Text(cat.name, color = palette.ink, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                                groupName(cat)?.let {
+                                    Text(it, color = palette.muted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                            }.padding(4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            if (category != null) Icon(iconFor(category.icon), null, tint = Color(category.color), modifier = Modifier.size(16.dp))
-                            FitLabel(shortCategoryName(label), color = Color(0xFF1A1816))
+                            }
                         }
                     }
-                    repeat(4 - row.size) { Box(Modifier.weight(1f)) }
                 }
+                repeat(4 - row.size) { Box(Modifier.weight(1f)) }
             }
         }
         if (savedId != null) {
@@ -354,15 +414,15 @@ fun MoneyTabBody(
             }
         }
         val grouped = ops.groupBy { it.date }
-        grouped.forEach { (date, rows) ->
-            val sum = rows.sumOf { it.amountKopecks }
+        grouped.forEach { (date, rows2) ->
+            val sum = rows2.sumOf { it.amountKopecks }
             Text(
                 "${dayTitle(date, today)} · ${if (kind == OperationType.INCOME) "Получено" else "Потрачено"} ${Kopecks(sum).formatRub()}",
                 color = palette.muted,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
             )
-            rows.forEach { op ->
+            rows2.forEach { op ->
                 MoneyRow(op, ledger, kind, onOpen, onDelete, onDate, onPhoto)
             }
         }
@@ -384,16 +444,24 @@ private fun AccountTile(account: Account, ledger: Ledger, active: Boolean, modif
 }
 
 @Composable
-private fun Keypad(accent: Color, onKey: (String) -> Unit) {
+private fun Keypad(income: Boolean, onKey: (String) -> Unit) {
+    val palette = LocalPalette.current
+    val shape = if (LocalButtonShape.current == ButtonShape.ROUND) CircleShape else RoundedCornerShape(12.dp)
+    val digitBg = if (income) palette.calcIncomeKey else palette.calcExpenseKey
+    val digitInk = if (income) palette.calcIncomeKeyInk else palette.calcExpenseKeyInk
     val rows = listOf(listOf("1", "2", "3", "⌫"), listOf("4", "5", "6", "+"), listOf("7", "8", "9", "−"), listOf(",", "0", "×", "÷"))
+    val ops = setOf("⌫", "+", "−", "×", "÷")
     Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         rows.forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 row.forEach { key ->
+                    val isOp = key in ops
                     Box(
-                        Modifier.weight(1f).height(46.dp).clip(RoundedCornerShape(12.dp)).background(accent).clickable { onKey(key) },
+                        Modifier.weight(1f).height(46.dp).clip(shape)
+                            .background(if (isOp) palette.calcOpKey else digitBg)
+                            .clickable { onKey(key) },
                         contentAlignment = Alignment.Center,
-                    ) { Text(key, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp) }
+                    ) { Text(key, color = if (isOp) palette.ink else digitInk, fontWeight = FontWeight.Bold, fontSize = 18.sp) }
                 }
             }
         }
@@ -414,9 +482,8 @@ private fun MoneyRow(
     var open by remember(op.id) { mutableStateOf(false) }
     val shift by androidx.compose.animation.core.animateDpAsState(if (open) (-220).dp else 0.dp, label = "swipe")
     val category = ledger.categories.firstOrNull { it.id == op.categoryId }
-    val account = ledger.accounts.firstOrNull { it.id == op.accountId }
     val photos = ledger.attachments[op.id].orEmpty()
-    Box(Modifier.fillMaxWidth().height(72.dp).padding(bottom = 4.dp)) {
+    Box(Modifier.fillMaxWidth().height(60.dp).padding(bottom = 4.dp)) {
         Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             ActionBubble(Color(0xFFF0C14A), Icons.Outlined.PhotoCamera, "Фото") { onPhoto(op.id) }
             ActionBubble(Color(0xFF1E8E4E), Icons.Outlined.Edit, "Править") { onOpen(op.id) }
@@ -432,22 +499,18 @@ private fun MoneyRow(
             }.clickable { if (open) open = false else onOpen(op.id) },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(iconFor(category?.icon ?: "other"), null, tint = Color(category?.color ?: 0xFF5C564C), modifier = Modifier.size(22.dp))
+            CategoryIconBadge(category?.iconKey, category?.colorIdx, size = 34.dp)
             Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                 Text(category?.name ?: "Операция", color = palette.ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(account?.name.orEmpty(), color = palette.muted, fontSize = 12.sp, maxLines = 1)
                 if (op.comment.isNotBlank()) Text(op.comment, color = palette.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (photos.isNotEmpty()) Icon(Icons.Outlined.AttachFile, null, tint = palette.muted, modifier = Modifier.size(16.dp))
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    Kopecks(op.amountKopecks).formatRub(),
-                    color = if (kind == OperationType.INCOME) Color(0xFF1E8E4E) else Color(0xFFE06A3A),
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                )
-                Text("%02d:%02d".format(op.recordedAt.hour, op.recordedAt.minute), color = palette.muted, fontSize = 12.sp)
-            }
+            Text(
+                Kopecks(op.amountKopecks).formatRub(),
+                color = if (kind == OperationType.INCOME) Color(0xFF1E8E4E) else Color(0xFFE06A3A),
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
         }
     }
 }
@@ -459,26 +522,117 @@ private fun ActionBubble(color: Color, icon: androidx.compose.ui.graphics.vector
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CategorySheet(ledger: Ledger, kind: OperationType, search: Boolean, onDismiss: () -> Unit, onPick: (String) -> Unit) {
-    var query by remember { mutableStateOf("") }
-    val wanted = if (kind == OperationType.INCOME) CategoryKind.INCOME else CategoryKind.EXPENSE
-    val pool = ledger.categories.filter {
-        !it.archived && it.kind == wanted && (!search || it.name.contains(query, ignoreCase = true))
+private fun AllCategoriesSheet(
+    ledger: Ledger,
+    kind: OperationType,
+    onDismiss: () -> Unit,
+    onPick: (String) -> Unit,
+    onCreate: (String, CategoryKind) -> Unit,
+) {
+    val palette = LocalPalette.current
+    val ck = if (kind == OperationType.INCOME) CategoryKind.INCOME else CategoryKind.EXPENSE
+    val cats = ledger.categories.filter { !it.archived && it.kind == ck }
+    val groups = ledger.categoryGroups.filter { !it.archived && it.kind == ck }
+    val standalone = cats.filter { c -> c.groupId == null || groups.none { it.id == c.groupId } }
+    var expanded by remember { mutableStateOf<String?>(null) }
+    var creating by remember { mutableStateOf(false) }
+    // элементы: (id, name, iconKey, colorIdx, isGroup)
+    val items = groups.map { listOf(it.id, it.name, it.iconKey, it.colorIdx, true) } +
+        standalone.map { listOf(it.id, it.name, it.iconKey, it.colorIdx, false) } +
+        listOf(listOf("+", "Добавить", "", 0, false))
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = palette.card) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 24.dp)) {
+            Text("Все статьи", color = palette.ink, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
+            items.chunked(4).forEach { row ->
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    row.forEach { it0 ->
+                        val id = it0[0] as String
+                        val isGroup = it0[4] as Boolean
+                        Column(
+                            Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable {
+                                when {
+                                    id == "+" -> creating = true
+                                    isGroup -> expanded = if (expanded == id) null else id
+                                    else -> onPick(id)
+                                }
+                            }.padding(vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            if (id == "+") Icon(Icons.Outlined.Add, null, tint = palette.ink, modifier = Modifier.size(34.dp))
+                            else CategoryIconBadge(it0[2] as String, it0[3] as Int, isGroup = isGroup, size = 34.dp)
+                            Text(it0[1] as String, color = palette.ink, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    repeat(4 - row.size) { Box(Modifier.weight(1f)) }
+                }
+                val open = row.firstOrNull { (it[4] as Boolean) && it[0] == expanded }
+                if (open != null) {
+                    val children = cats.filter { it.groupId == expanded }
+                    Column(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(12.dp)).background(palette.page).padding(8.dp)) {
+                        if (children.isEmpty()) Text("В группе пока нет статей", color = palette.muted, fontSize = 13.sp)
+                        children.forEach { c ->
+                            Row(Modifier.fillMaxWidth().clickable { onPick(c.id) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                CategoryIconBadge(if (c.iconKey == "star") IconCatalog.defaultIconFor(c.name) else c.iconKey, if (c.colorIdx == 0) (c.name.hashCode().and(0x7fffffff) % PaletteColors.all.size) else c.colorIdx, size = 28.dp)
+                                Text(c.name, color = palette.ink, modifier = Modifier.padding(start = 10.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
+    if (creating) {
+        var name by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { creating = false },
+            title = { Text("Новая статья") },
+            text = { OutlinedTextField(name, { name = it }, label = { Text("Название") }, singleLine = true) },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (name.isNotBlank()) onCreate(name, ck)
+                    creating = false
+                }) { Text("Создать") }
+            },
+            dismissButton = { TextButton(onClick = { creating = false }) { Text("Отмена") } },
+        )
+    }
+}
+
+@Composable
+private fun SearchDialog(ledger: Ledger, kind: OperationType, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val palette = LocalPalette.current
+    var query by remember { mutableStateOf("") }
+    val ck = if (kind == OperationType.INCOME) CategoryKind.INCOME else CategoryKind.EXPENSE
+    val pool = ledger.categories.filter { !it.archived && it.kind == ck && it.name.contains(query, ignoreCase = true) }
+    val groups = ledger.categoryGroups.filter { !it.archived && it.kind == ck && it.name.contains(query, ignoreCase = true) }
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } },
-        title = { Text(if (search) "Быстрый поиск" else "Все категории") },
+        title = { Text("Быстрый поиск") },
         text = {
-            Column {
-                if (search) OutlinedTextField(query, { query = it }, label = { Text("Название") }, singleLine = true)
-                pool.forEach { category ->
-                    Text(category.name, modifier = Modifier.fillMaxWidth().clickable { onPick(category.id) }.padding(vertical = 8.dp))
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(query, { query = it }, label = { Text("Название") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                groups.forEach { g ->
+                    Text(g.name, color = palette.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                    ledger.categories.filter { !it.archived && it.groupId == g.id }.forEach { c ->
+                        SearchRow(c, onPick)
+                    }
                 }
+                pool.forEach { c -> SearchRow(c, onPick) }
             }
         },
     )
+}
+
+@Composable
+private fun SearchRow(c: Category, onPick: (String) -> Unit) {
+    val palette = LocalPalette.current
+    Row(Modifier.fillMaxWidth().clickable { onPick(c.id) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        CategoryIconBadge(if (c.iconKey == "star") IconCatalog.defaultIconFor(c.name) else c.iconKey, if (c.colorIdx == 0) (c.name.hashCode().and(0x7fffffff) % PaletteColors.all.size) else c.colorIdx, size = 28.dp)
+        Text(c.name, color = palette.ink, modifier = Modifier.padding(start = 10.dp))
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

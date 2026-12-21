@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -36,6 +38,7 @@ import ru.familybudget.app.data.Ledger
 import ru.familybudget.app.data.Session
 import ru.familybudget.app.ui.theme.LocalPalette
 import ru.familybudget.core.credit.Credits
+import ru.familybudget.core.credit.termKindLabel
 import ru.familybudget.core.model.Credit
 import ru.familybudget.core.money.Kopecks
 import ru.familybudget.core.money.formatRub
@@ -59,13 +62,22 @@ class CreditViewModel @Inject constructor(
     fun pay(creditId: String, amount: Long, principal: Long, accountId: String, date: LocalDate, comment: String) = viewModelScope.launch {
         repository.saveCreditPayment(creditId, amount, principal, accountId, date, comment)
     }
+    fun penalty(creditId: String, accountId: String, amount: Long, date: LocalDate, comment: String) = viewModelScope.launch {
+        repository.recordCreditPenalty(creditId, accountId, amount, date, comment)
+    }
 }
 
 @Composable
 fun CreditEditRoute(id: String?, onBack: () -> Unit) {
     val vm: CreditViewModel = hiltViewModel()
     val ledger by vm.ledger.collectAsState()
-    CreditEditBody(ledger, id, onBack, { credit, receive -> vm.save(credit, receive, onBack) }, { vm.delete(it, onBack) }, vm::pay)
+    CreditEditBody(
+        ledger, id, onBack,
+        { credit, receive -> vm.save(credit, receive, onBack) },
+        { vm.delete(it, onBack) },
+        vm::pay,
+        { creditId, accountId, amount, date, comment -> vm.penalty(creditId, accountId, amount, date, comment) },
+    )
 }
 
 @Composable
@@ -81,10 +93,12 @@ fun CreditEditBody(
     onSave: (Credit, Boolean) -> Unit,
     onDelete: (String) -> Unit,
     onPay: (String, Long, Long, String, LocalDate, String) -> Unit,
+    onPenalty: (String, String, Long, LocalDate, String) -> Unit = { _, _, _, _, _ -> },
 ) {
     val palette = LocalPalette.current
     val existing = ledger.credits.firstOrNull { it.id == id }
     val accounts = ledger.accounts.filter { !it.archived }
+    val operationalAccounts = accounts.filter { !it.isReserve }
     var name by remember(id) { mutableStateOf(existing?.name ?: "") }
     var accountId by remember(id) { mutableStateOf(existing?.accountId ?: accounts.firstOrNull()?.id.orEmpty()) }
     var principal by remember(id) { mutableStateOf(existing?.let { (it.principalKopecks / 100).toString() } ?: "") }
@@ -94,6 +108,7 @@ fun CreditEditBody(
     var day by remember(id) { mutableStateOf(existing?.paymentDay?.toString() ?: "12") }
     var comment by remember(id) { mutableStateOf(existing?.comment ?: "") }
     var receive by remember(id) { mutableStateOf(existing == null) }
+    var penaltyOpen by remember { mutableStateOf(false) }
     val principalValue = (principal.toLongOrNull() ?: 0L) * 100
     val rateBp = ((rate.replace(',', '.').toDoubleOrNull() ?: 0.0) * 100).toInt()
     val termValue = term.toIntOrNull() ?: 0
@@ -108,6 +123,13 @@ fun CreditEditBody(
         OutlinedTextField(rate, { rate = it }, label = { Text("Ставка, % годовых") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Text("Дата начала: сегодня", color = palette.muted, fontSize = 13.sp)
         OutlinedTextField(term, { term = it.filter { ch -> ch.isDigit() } }, label = { Text("Срок, месяцев") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        Text(
+            termKindLabel(termValue),
+            color = if (termValue in 1..12) palette.positive else palette.muted,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(top = 4.dp).clip(RoundedCornerShape(8.dp)).background(palette.line.copy(alpha = 0.4f)).padding(horizontal = 8.dp, vertical = 4.dp),
+        )
         OutlinedTextField(payment, { payment = it.filter { ch -> ch.isDigit() } }, label = { Text("Платёж, ₽") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Text("Рассчитать", color = palette.buttonInk, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp).clip(RoundedCornerShape(14.dp)).background(palette.button).clickable {
             payment = (Credits.annuityPayment(principalValue, rateBp, termValue) / 100).toString()
@@ -140,10 +162,75 @@ fun CreditEditBody(
             )
         }.padding(14.dp))
         if (existing != null) {
+            if (!existing.closed) {
+                Text(
+                    "Начислить пени / штрафы",
+                    color = palette.negative,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(palette.card).clickable { penaltyOpen = true }.padding(14.dp),
+                )
+            }
             Text("Удалить", color = Color(0xFFC62828), fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp).clickable { onDelete(existing.id) })
             PaymentSection(existing, ledger, accounts.map { it.id to it.name }, onPay)
         }
     }
+    if (penaltyOpen && existing != null) {
+        PenaltyDialog(
+            existing,
+            if (operationalAccounts.isNotEmpty()) operationalAccounts else accounts,
+            { penaltyOpen = false },
+            { accountIdPenalty, amount, date, commentPenalty ->
+                onPenalty(existing.id, accountIdPenalty, amount, date, commentPenalty)
+                penaltyOpen = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun PenaltyDialog(
+    credit: Credit,
+    accounts: List<ru.familybudget.core.model.Account>,
+    onDismiss: () -> Unit,
+    onConfirm: (String, Long, LocalDate, String) -> Unit,
+) {
+    val palette = LocalPalette.current
+    var amount by remember { mutableStateOf("") }
+    var accountId by remember { mutableStateOf(accounts.firstOrNull()?.id.orEmpty()) }
+    var date by remember { mutableStateOf(LocalDate.now().toString()) }
+    var comment by remember { mutableStateOf("Пени / штрафы") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Начислить пени / штрафы") },
+        text = {
+            Column {
+                OutlinedTextField(amount, { amount = it.filter { ch -> ch.isDigit() } }, label = { Text("Сумма, ₽") }, singleLine = true)
+                Text(
+                    "Счёт списания: ${accounts.firstOrNull { it.id == accountId }?.name ?: "—"}",
+                    color = palette.ink,
+                    modifier = Modifier.padding(top = 8.dp).clickable {
+                        if (accounts.isNotEmpty()) accountId = accounts[(accounts.indexOfFirst { it.id == accountId } + 1).mod(accounts.size)].id
+                    },
+                )
+                OutlinedTextField(date, { date = it }, label = { Text("Дата (ГГГГ-ММ-ДД)") }, singleLine = true, modifier = Modifier.padding(top = 8.dp))
+                OutlinedTextField(comment, { comment = it }, label = { Text("Комментарий") }, singleLine = true, modifier = Modifier.padding(top = 8.dp))
+                Text(
+                    "Пени записываются как расход и НЕ уменьшают основной долг по кредиту.",
+                    color = palette.muted,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val value = (amount.toLongOrNull() ?: 0L) * 100
+                val parsed = runCatching { LocalDate.parse(date) }.getOrDefault(LocalDate.now())
+                if (value > 0 && accountId.isNotBlank()) onConfirm(accountId, value, parsed, comment.ifBlank { "Пени / штрафы" })
+            }) { Text("Сохранить") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+    )
 }
 
 @Composable
@@ -166,7 +253,11 @@ private fun PaymentSection(credit: Credit, ledger: Ledger, accounts: List<Pair<S
             onPay(credit.id, value, (principal.toLongOrNull() ?: 0L) * 100, accountId, LocalDate.now(), credit.name)
         }.padding(horizontal = 12.dp, vertical = 8.dp))
         ledger.operations.filter { it.creditId == credit.id && it.type == ru.familybudget.core.model.OperationType.EXPENSE }.forEach { op ->
-            Text("${op.date} · ${Kopecks(op.amountKopecks).formatRub()}", color = palette.ink, modifier = Modifier.padding(top = 4.dp))
+            Text(
+                "${op.date} · ${Kopecks(op.amountKopecks).formatRub()}${if (op.isPenalty) " · пени" else ""}",
+                color = palette.ink,
+                modifier = Modifier.padding(top = 4.dp),
+            )
         }
     }
 }

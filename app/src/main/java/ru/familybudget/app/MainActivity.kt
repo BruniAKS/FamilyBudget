@@ -11,7 +11,9 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.HiltViewModel
+import ru.familybudget.app.data.ButtonShape
 import ru.familybudget.app.data.SettingsStore
+import ru.familybudget.app.data.ThemeMode
 import ru.familybudget.app.ui.BudgetRoot
 import ru.familybudget.app.ui.theme.BudgetTheme
 import javax.inject.Inject
@@ -25,9 +27,11 @@ class MainActivity : ComponentActivity() {
         val occurrence = intent?.getStringExtra(EXTRA_OCCURRENCE)
         setContent {
             val vm: ThemeViewModel = hiltViewModel()
-            val mode by vm.settings.theme.collectAsState(ru.familybudget.app.data.ThemeMode.SYSTEM)
+            val mode by vm.settings.theme.collectAsState(ThemeMode.SYSTEM)
             val fontScale by vm.settings.fontScale.collectAsState(1f)
-            BudgetTheme(mode, fontScale) {
+            val amoledBlack by vm.settings.amoledBlack.collectAsState(false)
+            val buttonShape by vm.settings.buttonShape.collectAsState(ButtonShape.ROUND)
+            BudgetTheme(mode, fontScale, amoledBlack, buttonShape) {
                 BudgetRoot(occurrence)
             }
         }

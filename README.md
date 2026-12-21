@@ -2,7 +2,7 @@
 
 Family Budget — Android-приложение для учёта личного и семейного бюджета. Суммы в рублях (хранятся в копейках, `Long`), интерфейс на русском языке. Данные хранятся локально в Room; синхронизация через Firebase подключается по желанию.
 
-Текущая версия: **1.1.0** (`versionCode 11`), Android 8.0+ (API 26), `applicationId` `ru.familybudget.app`.
+Текущая версия: **1.2.0** (`versionCode 12`), Android 8.0+ (API 26), `applicationId` `ru.familybudget.app`.
 
 ## Скриншоты
 

@@ -5,6 +5,7 @@ import ru.familybudget.core.model.Attachment
 import ru.familybudget.core.model.Credit
 import ru.familybudget.core.model.CapitalGroup
 import ru.familybudget.core.model.Category
+import ru.familybudget.core.model.CategoryGroup
 import ru.familybudget.core.model.CategoryKind
 import ru.familybudget.core.model.CategoryLimit
 import ru.familybudget.core.model.CategoryRule
@@ -30,13 +31,46 @@ import java.time.ZoneId
 fun MemberEntity.toDomain() = Member(id, displayName, enumValueOf<MemberRole>(role), color)
 
 fun AccountEntity.toDomain() = Account(
-    id, name, enumValueOf<CapitalGroup>(groupName), bank, mask, currency,
-    openingBalanceKopecks, LocalDate.parse(openingDate), valuationDate?.let(LocalDate::parse), archived,
-    showOnExpenses, sort,
+    id = id,
+    name = name,
+    group = enumValueOf<CapitalGroup>(groupName),
+    bank = bank,
+    mask = mask,
+    currency = currency,
+    openingBalanceKopecks = openingBalanceKopecks,
+    openingDate = LocalDate.parse(openingDate),
+    valuationDate = valuationDate?.let(LocalDate::parse),
+    archived = archived,
+    showOnExpenses = showOnExpenses,
+    sort = sort,
+    iconKey = iconKey,
+    colorIdx = colorIdx,
+    isReserve = isReserve,
+)
+
+fun CategoryGroupEntity.toDomain() = CategoryGroup(
+    id = id,
+    name = name,
+    kind = enumValueOf<CategoryKind>(kind),
+    iconKey = iconKey,
+    colorIdx = colorIdx,
+    sort = sort,
+    archived = archived,
 )
 
 fun CategoryEntity.toDomain() = Category(
-    id, name, enumValueOf<CategoryKind>(kind), groupName, icon, color, container, archived, sort,
+    id = id,
+    name = name,
+    kind = enumValueOf<CategoryKind>(kind),
+    groupName = groupName,
+    icon = icon,
+    color = color,
+    container = container,
+    archived = archived,
+    sort = sort,
+    groupId = groupId,
+    iconKey = iconKey,
+    colorIdx = colorIdx,
 )
 
 fun OperationEntity.toDomain() = Operation(
@@ -59,6 +93,7 @@ fun OperationEntity.toDomain() = Operation(
     linkedOperationId,
     creditId,
     principalKopecks,
+    isPenalty,
 )
 
 fun CreditEntity.toDomain() = Credit(

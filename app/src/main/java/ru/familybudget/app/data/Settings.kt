@@ -1,6 +1,7 @@
 package ru.familybudget.app.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -15,6 +16,16 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
+
+enum class ButtonShape { ROUND, SQUARE }
+
+data class AppSettings(
+    val theme: ThemeMode = ThemeMode.SYSTEM,
+    val fontScale: Float = 1f,
+    val monthStartDay: Int = 1,
+    val buttonShape: ButtonShape = ButtonShape.ROUND,
+    val amoledBlack: Boolean = false,
+)
 
 private val Context.settingsStore by preferencesDataStore("settings")
 private val Context.secretStore by preferencesDataStore("secrets")
@@ -36,6 +47,8 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
     private val expenseAccountKey = stringPreferencesKey("default_expense_account")
     private val incomeAccountKey = stringPreferencesKey("default_income_account")
     private val monthStartKey = intPreferencesKey("month_start_day")
+    private val buttonShapeKey = stringPreferencesKey("button_shape")
+    private val amoledBlackKey = booleanPreferencesKey("amoled_black")
 
     val theme: Flow<ThemeMode> = context.settingsStore.data.map { prefs ->
         when (prefs[themeKey]) {
@@ -120,4 +133,30 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
     }
 
     suspend fun monthStartDayNow(): Int = context.settingsStore.data.first()[monthStartKey]?.coerceIn(1, 28) ?: 1
+
+    val buttonShape: Flow<ButtonShape> = context.settingsStore.data.map { prefs ->
+        when (prefs[buttonShapeKey]) {
+            "square" -> ButtonShape.SQUARE
+            else -> ButtonShape.ROUND
+        }
+    }
+
+    val amoledBlack: Flow<Boolean> = context.settingsStore.data.map { it[amoledBlackKey] ?: false }
+
+    suspend fun setButtonShape(shape: ButtonShape) {
+        context.settingsStore.edit { prefs ->
+            prefs[buttonShapeKey] = when (shape) {
+                ButtonShape.ROUND -> "round"
+                ButtonShape.SQUARE -> "square"
+            }
+        }
+    }
+
+    suspend fun setAmoledBlack(enabled: Boolean) {
+        context.settingsStore.edit { it[amoledBlackKey] = enabled }
+    }
+
+    suspend fun buttonShapeNow(): ButtonShape = buttonShape.first()
+
+    suspend fun amoledBlackNow(): Boolean = context.settingsStore.data.first()[amoledBlackKey] ?: false
 }

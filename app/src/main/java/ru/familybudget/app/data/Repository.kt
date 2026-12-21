@@ -44,7 +44,7 @@ data class AutomationResult(
 )
 
 data class BackupData(
-    val version: Int = 3,
+    val version: Int = 4,
     val createdAt: Long,
     val meta: MetaEntity?,
     val members: List<MemberEntity>,
@@ -60,6 +60,7 @@ data class BackupData(
     val excluded: List<ExcludedEntity>,
     val credits: List<CreditEntity>,
     val attachments: List<AttachmentEntity>,
+    val categoryGroups: List<CategoryGroupEntity> = emptyList(),
 )
 
 @Singleton
@@ -106,6 +107,7 @@ class BudgetRepository @Inject constructor(
         recordedAt: java.time.LocalDateTime = java.time.LocalDateTime.of(date, java.time.LocalTime.now()),
         creditId: String? = null,
         principalKopecks: Long? = null,
+        isPenalty: Boolean = false,
     ): String {
         val account = dao.account(accountId)
         if (account != null && date.isBefore(LocalDate.parse(account.openingDate))) {
@@ -138,6 +140,7 @@ class BudgetRepository @Inject constructor(
             linkedOperationId = existing?.linkedOperationId,
             creditId = creditId ?: existing?.creditId,
             principalKopecks = principalKopecks ?: existing?.principalKopecks,
+            isPenalty = isPenalty || existing?.isPenalty == true,
         )
         dao.insertOperation(entity)
         Ids.lastSavedId = newId
@@ -200,7 +203,12 @@ class BudgetRepository @Inject constructor(
         saved.forEach { sync.pushLimit(it) }
     }
 
-    suspend fun saveAccount(account: Account) {
+    suspend fun saveAccount(
+        account: Account,
+        iconKey: String = "wallet",
+        colorIdx: Int = 0,
+        isReserve: Boolean? = null,
+    ) {
         val hid = dao.meta()?.householdId ?: Ids.HOUSEHOLD
         val previous = dao.account(account.id)
         val entity = AccountEntity(
@@ -219,6 +227,9 @@ class BudgetRepository @Inject constructor(
             deleted = false,
             showOnExpenses = account.showOnExpenses,
             sort = account.sort,
+            iconKey = if (iconKey != "wallet") iconKey else account.iconKey,
+            colorIdx = if (colorIdx != 0) colorIdx else account.colorIdx,
+            isReserve = isReserve ?: account.isReserve,
         )
         dao.insertAccounts(listOf(entity))
         sync.pushAccount(entity)
@@ -239,9 +250,115 @@ class BudgetRepository @Inject constructor(
             sort = category.sort,
             updatedAt = now(),
             deleted = false,
+            groupId = category.groupId,
+            iconKey = category.iconKey,
+            colorIdx = category.colorIdx,
         )
         dao.insertCategories(listOf(entity))
         sync.pushCategory(entity)
+    }
+
+    suspend fun saveCategoryGroup(
+        id: String?,
+        name: String,
+        kind: CategoryKind,
+        iconKey: String,
+        colorIdx: Int,
+        sort: Int = 0,
+    ): String {
+        val hid = dao.meta()?.householdId ?: Ids.HOUSEHOLD
+        val gid = id?.takeIf { it.isNotBlank() } ?: Ids.new()
+        val existing = dao.categoryGroup(gid)
+        val entity = CategoryGroupEntity(
+            id = gid,
+            householdId = existing?.householdId ?: hid,
+            name = name.trim(),
+            kind = kind.name,
+            iconKey = iconKey,
+            colorIdx = colorIdx,
+            sort = sort,
+            archived = existing?.archived ?: false,
+            updatedAt = now(),
+            deleted = false,
+        )
+        dao.insertCategoryGroups(listOf(entity))
+        sync.pushCategoryGroup(entity)
+        return gid
+    }
+
+    suspend fun archiveCategoryGroup(id: String, archived: Boolean = true) {
+        val existing = dao.categoryGroup(id) ?: return
+        val updated = existing.copy(archived = archived, updatedAt = now())
+        dao.insertCategoryGroups(listOf(updated))
+        sync.pushCategoryGroup(updated)
+    }
+
+    suspend fun saveCategory(
+        id: String?,
+        name: String,
+        kind: CategoryKind,
+        groupId: String?,
+        iconKey: String,
+        colorIdx: Int,
+        sort: Int = 0,
+    ): String {
+        val hid = dao.meta()?.householdId ?: Ids.HOUSEHOLD
+        val cid = id?.takeIf { it.isNotBlank() } ?: Ids.new()
+        val existing = dao.category(cid)
+        val groupName = groupId?.let { dao.categoryGroup(it)?.name } ?: existing?.groupName ?: ""
+        val entity = CategoryEntity(
+            id = cid,
+            householdId = existing?.householdId ?: hid,
+            name = name.trim(),
+            kind = kind.name,
+            groupName = groupName,
+            icon = existing?.icon ?: "",
+            color = existing?.color ?: 0L,
+            container = existing?.container ?: 0L,
+            archived = existing?.archived ?: false,
+            sort = sort,
+            updatedAt = now(),
+            deleted = false,
+            groupId = groupId,
+            iconKey = iconKey,
+            colorIdx = colorIdx,
+        )
+        dao.insertCategories(listOf(entity))
+        sync.pushCategory(entity)
+        return cid
+    }
+
+    suspend fun archiveCategory(id: String, archived: Boolean = true) {
+        val existing = dao.category(id) ?: return
+        val updated = existing.copy(archived = archived, updatedAt = now())
+        dao.insertCategories(listOf(updated))
+        sync.pushCategory(updated)
+    }
+
+    suspend fun recordCreditPenalty(
+        creditId: String,
+        accountId: String,
+        amountKopecks: Long,
+        date: LocalDate,
+        comment: String,
+    ): String {
+        val categoryId = if (dao.category("exp_credit") != null) "exp_credit" else Taxonomy.CREDIT_PAYMENT
+        return saveManual(
+            id = null,
+            type = OperationType.EXPENSE,
+            amount = amountKopecks,
+            direction = null,
+            categoryId = categoryId,
+            accountId = accountId,
+            toAccountId = null,
+            memberId = null,
+            date = date,
+            comment = comment,
+            recordedAt = java.time.LocalDateTime.of(date, java.time.LocalTime.now()),
+            creditId = creditId,
+            principalKopecks = 0L,
+            isPenalty = true,
+        )
     }
 
     suspend fun saveSnapshot(date: LocalDate, lines: Map<String, Long>, note: String) {
@@ -694,16 +811,23 @@ class BudgetRepository @Inject constructor(
         excluded = dao.excludedEvery(),
         credits = dao.creditsEvery(),
         attachments = dao.attachmentsEvery(),
+        categoryGroups = dao.categoryGroupsAll(),
     )
+
+    suspend fun exportBackup(): BackupData = dumpAll()
+
+    suspend fun restoreBackup(data: BackupData) = restoreAll(data)
 
     suspend fun restoreAll(data: BackupData) {
         db.withTransaction {
             dao.clearMeta(); dao.clearMembers(); dao.clearAccounts(); dao.clearCategories(); dao.clearOperations()
             dao.clearLimits(); dao.clearSnapshots(); dao.clearLines(); dao.clearPlanned(); dao.clearOccurrences()
             dao.clearRules(); dao.clearExcluded(); dao.clearCredits(); dao.clearAttachments()
+            dao.deleteAllCategoryGroups()
             data.meta?.let { dao.insertMeta(it) }
             if (data.members.isNotEmpty()) dao.insertMembers(data.members)
             if (data.accounts.isNotEmpty()) dao.insertAccounts(data.accounts)
+            if (data.categoryGroups.isNotEmpty()) dao.insertCategoryGroups(data.categoryGroups)
             if (data.categories.isNotEmpty()) dao.insertCategories(data.categories)
             if (data.operations.isNotEmpty()) dao.insertOperations(data.operations)
             data.limits.forEach { dao.insertLimit(it) }
@@ -728,12 +852,14 @@ class BudgetRepository @Inject constructor(
 
     private fun Category.toEntity(stamp: Long) = CategoryEntity(
         id, Ids.HOUSEHOLD, name, kind.name, groupName, icon, color, container, false, sort, stamp, false,
+        groupId = groupId, iconKey = iconKey, colorIdx = colorIdx,
     )
 
     private fun defaultAccounts(stamp: Long): List<AccountEntity> {
         fun acc(id: String, name: String, group: CapitalGroup, bank: String?) = AccountEntity(
             id, Ids.HOUSEHOLD, name, group.name, bank, null, "RUB", 0, Ru.earliestDay().toString(), null, false, stamp, false,
             showOnExpenses = group != CapitalGroup.INVESTMENTS && group != CapitalGroup.PROPERTY,
+            isReserve = group == CapitalGroup.RESERVE || group == CapitalGroup.INVESTMENTS || group == CapitalGroup.PROPERTY,
         )
         return listOf(
             acc("acc_tbank", "Карта Т-Банк", CapitalGroup.ACCOUNTS, "tbank"),

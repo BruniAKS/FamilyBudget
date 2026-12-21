@@ -74,6 +74,8 @@ object Routes {
     const val AUTOPAY_EDIT = "autopay/edit?id={id}"
     const val CHARTS = "charts"
     const val CREDIT_EDIT = "credit/edit?id={id}"
+    const val STYLE = "style"
+    const val EDIT_OP = "edit_op/{opId}"
 }
 
 @Composable
@@ -108,7 +110,7 @@ fun BudgetRoot(openOccurrence: String?) {
                     onReview = { nav.navigate(Routes.REVIEW) },
                     onEditPlanned = { nav.navigate("confirm/$it") },
                     onPlanned = { nav.navigate(Routes.PLANNED) },
-                    onOpen = { nav.navigate("entry?opId=$it") },
+                    onOpen = { nav.navigate("edit_op/$it") },
                     onSettings = { nav.navigate(Routes.SETTINGS) },
                     onAccounts = { nav.navigate(Routes.ACCOUNTS) },
                     onImport = { nav.navigate(Routes.IMPORT) },
@@ -120,6 +122,7 @@ fun BudgetRoot(openOccurrence: String?) {
                     onAutopay = { nav.navigate(Routes.AUTOPAY) },
                     onCharts = { nav.navigate(Routes.CHARTS) },
                     onCategories = { nav.navigate(Routes.CATEGORIES) },
+                    onStyle = { nav.navigate(Routes.STYLE) },
                 )
             }
             composable(Routes.SETTINGS) {
@@ -145,7 +148,7 @@ fun BudgetRoot(openOccurrence: String?) {
                     onOpen = { nav.navigate("entry?opId=$it") },
                 )
             }
-            composable(Routes.OPS) { OperationsRoute({ nav.popBackStack() }) { nav.navigate("entry?opId=$it") } }
+            composable(Routes.OPS) { OperationsRoute({ nav.popBackStack() }) { nav.navigate("edit_op/$it") } }
             composable(Routes.PLANNED) { PlannedRoute({ nav.popBackStack() }) { nav.navigate("planned/edit?id=${it ?: ""}") } }
             composable(
                 Routes.PLANNED_EDIT,
@@ -160,7 +163,7 @@ fun BudgetRoot(openOccurrence: String?) {
             composable(Routes.IMPORT) { ImportRoute({ nav.popBackStack() }, message) }
             composable(Routes.REVIEW) { ReviewRoute { nav.popBackStack() } }
             composable(Routes.ACCOUNTS) { AccountsRoute { nav.popBackStack() } }
-            composable(Routes.CATEGORIES) { CategoriesRoute { nav.popBackStack() } }
+            composable(Routes.CATEGORIES) { CategoriesManagerRoute { nav.popBackStack() } }
             composable(
                 Routes.REPORTS_HUB,
                 arguments = listOf(navArgument("kind") { type = NavType.StringType; defaultValue = "EXPENSE" }),
@@ -169,7 +172,18 @@ fun BudgetRoot(openOccurrence: String?) {
                     .getOrDefault(ru.familybudget.core.model.OperationType.EXPENSE)
                 ReportsHubRoute(kind) { nav.popBackStack() }
             }
-            composable(Routes.APP_SETTINGS) { AppSettingsRoute({ nav.popBackStack() }, { nav.navigate(Routes.CATEGORIES) }) }
+            composable(Routes.APP_SETTINGS) { AppSettingsRoute({ nav.popBackStack() }, { nav.navigate(Routes.CATEGORIES) }, { nav.navigate(Routes.STYLE) }) }
+            composable(Routes.STYLE) { StyleRoute { nav.popBackStack() } }
+            composable(
+                Routes.EDIT_OP,
+                arguments = listOf(navArgument("opId") { type = NavType.StringType }),
+            ) { entry ->
+                EditOperationRoute(
+                    opId = entry.arguments?.getString("opId").orEmpty(),
+                    onClose = { nav.popBackStack() },
+                    onMessage = message,
+                )
+            }
             composable(Routes.BACKUPS) { BackupsRoute({ nav.popBackStack() }, message) }
             composable(Routes.AUTOPAY) { AutopayRoute({ nav.popBackStack() }) { nav.navigate("autopay/edit?id=${it ?: ""}") } }
             composable(
@@ -209,6 +223,7 @@ private fun MainPager(
     onAutopay: () -> Unit,
     onCharts: () -> Unit,
     onCategories: () -> Unit,
+    onStyle: () -> Unit = {},
 ) {
     val pager = rememberPagerState(initialPage = page) { 5 }
     LaunchedEffect(page) {
@@ -223,7 +238,7 @@ private fun MainPager(
             1 -> MoneyTabRoute(ru.familybudget.core.model.OperationType.INCOME, { onReports(ru.familybudget.core.model.OperationType.INCOME) }, onOpen, onMessage)
             2 -> AccountsTabRoute(onMessage)
             3 -> CapitalRoute(onAccounts = { onPage(2) }, onCredit = onCredit)
-            else -> MenuRoute(onSettings, onAppSettings, onBackups, onAutopay, onCharts, onCategories)
+            else -> MenuRoute(onSettings, onAppSettings, onBackups, onAutopay, onCharts, onCategories, onStyle)
         }
     }
 }
