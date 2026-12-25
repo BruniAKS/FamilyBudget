@@ -33,10 +33,10 @@ object Credits {
      * они не уменьшают основной долг.
      */
     fun outstanding(credit: Credit, operations: List<Operation>, asOf: LocalDate = LocalDate.MAX): Long {
-        if (credit.closed) return 0L
+        if (credit.closed || credit.startDate > asOf) return 0L
         val paid = operations.filter {
             it.status == OperationStatus.POSTED &&
-                it.creditId == credit.id &&
+                it.type == ru.familybudget.core.model.OperationType.EXPENSE && it.date >= credit.startDate && it.creditId == credit.id &&
                 !it.isPenalty &&
                 !it.date.isAfter(asOf)
         }.sumOf { it.principalKopecks ?: 0L }

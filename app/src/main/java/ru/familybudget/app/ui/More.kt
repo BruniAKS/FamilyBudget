@@ -688,6 +688,7 @@ fun AccountsListBody(
             accounts = active.filter { it.capitalBucket == CapitalBucket.PROPERTY },
         ) { edit = it }
         Spacer(Modifier.height(16.dp))
+        AccountSection("Движимое имущество", active.filter { it.capitalBucket == CapitalBucket.MOVABLE }) { edit = it }
         PrimaryButton("Добавить счёт") { creating = true }
         Spacer(Modifier.height(96.dp))
     }
@@ -777,7 +778,7 @@ private fun MoreAccountDialog(
     val palette = LocalPalette.current
     var name by remember { mutableStateOf(source.name) }
     var bank by remember { mutableStateOf(source.bank.orEmpty()) }
-    var opening by remember { mutableStateOf((source.openingBalanceKopecks / 100).toString()) }
+    var opening by remember { mutableStateOf(ru.familybudget.core.money.editableAmount(source.openingBalanceKopecks)) }
     var archived by remember { mutableStateOf(source.archived) }
     var bucket by remember { mutableStateOf(source.capitalBucket) }
     var iconKey by remember { mutableStateOf(source.iconKey) }
@@ -787,12 +788,12 @@ private fun MoreAccountDialog(
 
     FullScreenEditDialog(
         title = if (source.id.isBlank()) "Новый счёт / актив" else "Счёт / актив",
-        canSave = name.isNotBlank(),
+        canSave = name.isNotBlank() && exactAmount(opening) != null,
         onDismiss = onDismiss,
         onSave = {
-            val kopecks = (opening.toLongOrNull() ?: 0L) * 100
+            val kopecks = exactAmount(opening) ?: source.openingBalanceKopecks
             val group = when (bucket) {
-                CapitalBucket.PROPERTY -> CapitalGroup.PROPERTY
+                CapitalBucket.MOVABLE, CapitalBucket.PROPERTY -> CapitalGroup.PROPERTY
                 CapitalBucket.RESERVE -> if (source.group == CapitalGroup.INVESTMENTS) CapitalGroup.INVESTMENTS else CapitalGroup.RESERVE
                 CapitalBucket.CASH -> if (source.group == CapitalGroup.CASH) CapitalGroup.CASH else CapitalGroup.ACCOUNTS
             }
@@ -816,7 +817,7 @@ private fun MoreAccountDialog(
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(bank, { bank = it }, label = { Text("Банк") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(10.dp))
-        OutlinedTextField(opening, { opening = it.filter { ch -> ch.isDigit() || ch == '-' } }, label = { Text("Начальный остаток, ₽") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(opening, { opening = it }, label = { Text("Начальный остаток, ₽") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         CapitalBucketSelector(selected = bucket, onSelect = { bucket = it })
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
             Checkbox(archived, { archived = it })

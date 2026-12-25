@@ -3,7 +3,6 @@ package ru.familybudget.core.balance
 import ru.familybudget.core.model.Account
 import ru.familybudget.core.model.CapitalGroup
 import ru.familybudget.core.model.OperationType
-import kotlin.math.abs
 
 object AccountPick {
     /** Повседневный расход или доход садится на счёт из группы «Счета и карты», не на инвестиции и резерв. */
@@ -31,7 +30,7 @@ object AccountPick {
 
 fun shareLabel(part: Long, total: Long): String {
     if (part == 0L || total == 0L) return "0%"
-    val pct = abs(part) * 100 / abs(total)
-    val body = if (pct == 0L) "<1%" else "$pct%"
+    val pct = part.toBigInteger().abs() * 100.toBigInteger() / total.toBigInteger().abs()
+    val body = if (pct.signum() == 0) "<1%" else "$pct%"
     return if (part < 0) "−$body" else body
 }

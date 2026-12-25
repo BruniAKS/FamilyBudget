@@ -79,7 +79,7 @@ object Routes {
     const val AUTOPAY = "autopay"
     const val AUTOPAY_EDIT = "autopay/edit?id={id}"
     const val CHARTS = "charts?mode={mode}"
-    const val CREDIT_EDIT = "credit/edit?id={id}"
+    const val CREDIT_EDIT = "credit/edit?id={id}&amount={amount}&target={target}"
     const val STYLE = "style"
     const val EDIT_OP = "edit_op/{opId}"
 }
@@ -122,6 +122,7 @@ fun BudgetRoot(openOccurrence: String?) {
                     onImport = { nav.navigate(Routes.IMPORT) },
                     onMessage = message,
                     onReports = { nav.navigate("reports?kind=$it") },
+                    onBorrow = { amount, account -> nav.navigate("credit/edit?id=&amount=$amount&target=" + android.net.Uri.encode(account)) },
                     onCredit = { nav.navigate("credit/edit?id=${it ?: ""}") },
                     onAppSettings = { nav.navigate(Routes.APP_SETTINGS) },
                     onBackups = { nav.navigate(Routes.BACKUPS) },
@@ -213,9 +214,9 @@ fun BudgetRoot(openOccurrence: String?) {
             }
             composable(
                 Routes.CREDIT_EDIT,
-                arguments = listOf(navArgument("id") { type = NavType.StringType; nullable = true; defaultValue = null }),
+                arguments = listOf(navArgument("amount") { type = NavType.LongType; defaultValue = 0L }, navArgument("target") { type = NavType.StringType; nullable = true; defaultValue = null }, navArgument("id") { type = NavType.StringType; nullable = true; defaultValue = null }),
             ) { entry ->
-                CreditEditRoute(entry.arguments?.getString("id")?.takeIf { it.isNotBlank() }) { nav.closeChild() }
+                CreditEditRoute(entry.arguments?.getString("id")?.takeIf { it.isNotBlank() }, entry.arguments?.getLong("amount") ?: 0L, entry.arguments?.getString("target")) { nav.closeChild() }
             }
         }
     }
@@ -236,6 +237,7 @@ private fun MainPager(
     onMessage: (String) -> Unit,
     onReports: (ru.familybudget.core.model.OperationType) -> Unit,
     onCredit: (String?) -> Unit,
+    onBorrow: (Long, String) -> Unit,
     onAppSettings: () -> Unit,
     onBackups: () -> Unit,
     onAutopay: () -> Unit,
@@ -253,7 +255,7 @@ private fun MainPager(
     HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 4) { index ->
         when (index) {
             0 -> MoneyTabRoute(ru.familybudget.core.model.OperationType.EXPENSE, { onReports(ru.familybudget.core.model.OperationType.EXPENSE) }, onOpen, onMessage)
-            1 -> MoneyTabRoute(ru.familybudget.core.model.OperationType.INCOME, { onReports(ru.familybudget.core.model.OperationType.INCOME) }, onOpen, onMessage)
+            1 -> MoneyTabRoute(ru.familybudget.core.model.OperationType.INCOME, { onReports(ru.familybudget.core.model.OperationType.INCOME) }, onOpen, onMessage, onBorrow)
             2 -> AccountsTabRoute(onMessage)
             3 -> CapitalRoute(onAccounts = { onPage(2) }, onCredit = onCredit)
             else -> MenuRoute(onSettings = onAppSettings, onAccountingParams = onSettings, onBackups = onBackups)

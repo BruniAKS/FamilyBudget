@@ -459,6 +459,7 @@ fun CapitalBucketSelector(
         CapitalBucket.CASH to "Денежные средства",
         CapitalBucket.RESERVE to "Резервный фонд",
         CapitalBucket.PROPERTY to "Недвижимость",
+        CapitalBucket.MOVABLE to "Движимое имущество",
     )
     Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
         Text("Корзина капитала", color = palette.muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))

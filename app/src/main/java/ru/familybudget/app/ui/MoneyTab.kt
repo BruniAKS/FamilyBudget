@@ -138,6 +138,7 @@ fun MoneyTabRoute(
     onReports: () -> Unit,
     onOpen: (String) -> Unit,
     onMessage: (String) -> Unit,
+    onBorrow: (Long, String) -> Unit = { _, _ -> },
 ) {
     val vm: MoneyTabViewModel = hiltViewModel(key = kind.name)
     val ledger by vm.ledger.collectAsState()
@@ -176,6 +177,11 @@ fun MoneyTabRoute(
         }
         val amount = AmountExpr.evaluateKopecks(expression) ?: return@pick
         if (amount <= 0) return@pick
+        if (kind == OperationType.INCOME && categoryId == Taxonomy.CREDIT_INCOME) {
+            onBorrow(amount, accountId)
+            expression = ""
+            return@pick
+        }
         if (kind == OperationType.INCOME && categoryId == Taxonomy.INVEST_WITHDRAW) {
             invest = true
         } else {
@@ -208,7 +214,7 @@ fun MoneyTabRoute(
         onSearch = { search = true },
     )
     if (invest) {
-        val investments = ledger.accounts.filter { !it.archived && it.group == CapitalGroup.INVESTMENTS }
+        val investments = ledger.accounts.filter { !it.archived && it.capitalBucket == ru.familybudget.core.model.CapitalBucket.RESERVE }
         var chosen by remember { mutableStateOf(investments.firstOrNull()?.id) }
         AlertDialog(
             onDismissRequest = { invest = false },
@@ -222,7 +228,7 @@ fun MoneyTabRoute(
                             fontWeight = if (chosen == account.id) FontWeight.Bold else FontWeight.Normal,
                         )
                     }
-                    if (investments.isEmpty()) Text("Нет инвестиционных счетов")
+                    if (investments.isEmpty()) Text("Нет активов в резерве")
                 }
             },
             confirmButton = {
@@ -696,7 +702,7 @@ private fun PhotoSheet(ledger: Ledger, operationId: String, onDismiss: () -> Uni
 }
 
 private fun visibleAccounts(ledger: Ledger) =
-    ledger.accounts.filter { !it.archived && it.showOnExpenses }.sortedWith(compareBy({ it.sort }, { it.name }))
+    ledger.accounts.filter { !it.archived && it.showOnExpenses && it.capitalBucket == ru.familybudget.core.model.CapitalBucket.CASH }.sortedWith(compareBy({ it.sort }, { it.name }))
 
 private fun dayTitle(date: LocalDate, today: LocalDate) = when (date) {
     today -> "Сегодня"

@@ -55,6 +55,7 @@ import ru.familybudget.app.data.SettingsStore
 import ru.familybudget.app.ui.theme.LocalPalette
 import ru.familybudget.core.model.CategoryKind
 import ru.familybudget.core.model.Operation
+import ru.familybudget.core.balance.externalFunding
 import ru.familybudget.core.model.OperationStatus
 import ru.familybudget.core.model.OperationType
 import ru.familybudget.core.money.Kopecks
@@ -251,7 +252,7 @@ private fun ReportPage(
         else -> Periods.budgetMonth(month, startDay)
     }
     val allOps = ledger.operations.filter {
-        it.status == OperationStatus.POSTED && it.type == kind && !it.date.isBefore(range.first) && !it.date.isAfter(range.second) &&
+        it.status == OperationStatus.POSTED && it.type == kind && !it.externalFunding() && !it.date.isBefore(range.first) && !it.date.isAfter(range.second) &&
             (accountId == null || it.accountId == accountId)
     }
     val drillGroup = ledger.categoryGroups.firstOrNull { it.id == drill }
@@ -296,7 +297,7 @@ private fun ReportPage(
             Text(drillGroup.name, color = palette.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp))
         }
     }
-    val head = if (drillGroup != null) "Группа: " else if (kind == OperationType.INCOME) "Всего получено: " else "Всего потрачено: "
+    val head = if (drillGroup != null) "Группа: " else if (kind == OperationType.INCOME) "Собственные доходы: " else "Всего потрачено: "
     Text(head + Kopecks(total).formatRub(), color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
     Text("среднее: ${Kopecks(total / days).formatRub()} в день", color = palette.muted, fontSize = 13.sp)
     Donut(buckets, total, buckets.firstOrNull()?.name ?: "")
@@ -330,7 +331,7 @@ private fun BudgetPage(
     val limits = ledger.limits.filter { it.yearMonth == month.toString() && it.limitKopecks > 0 }
     fun limitOf(key: String) = limits.firstOrNull { it.categoryId == key }?.limitKopecks ?: 0L
     val ops = ledger.operations.filter {
-        it.status == OperationStatus.POSTED && it.type == kind && !it.date.isBefore(range.first) && !it.date.isAfter(range.second)
+        it.status == OperationStatus.POSTED && it.type == kind && !it.externalFunding() && !it.date.isBefore(range.first) && !it.date.isAfter(range.second)
     }
     val groups = ledger.categoryGroups.filter { it.kind == ck && !it.archived }
     val groupIds = groups.map { it.id }.toSet()

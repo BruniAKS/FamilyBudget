@@ -153,7 +153,11 @@ fun EditOperationRoute(opId: String, onClose: () -> Unit, onMessage: (String) ->
     Column(Modifier.fillMaxSize().background(palette.page).statusBarsPadding()) {
         EditModalHeader(
             title = "Редактирование",
-            canSave = !submitting && curAmount > 0L,
+            canSave = !submitting && curAmount > 0L &&
+                (op.creditId == null || (curCategoryId == op.categoryId && curAmount >= (op.principalKopecks ?: 0L) &&
+                    (if (isIncome) curAmount == op.amountKopecks && curAccountId == op.accountId && curDate == op.date
+                    else ledger.credits.any { it.id == op.creditId && it.startDate <= curDate }))) &&
+                (op.linkedOperationId == null || curCategoryId == op.categoryId),
             onCancel = onClose,
             onSave = {
                 if (submitting) return@EditModalHeader

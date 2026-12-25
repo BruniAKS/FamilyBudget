@@ -40,12 +40,16 @@ object Balances {
             base = account.openingBalanceKopecks
             after = account.openingDate.minusDays(1)
         }
-        val delta = operations.sumOf { op ->
-            if (op.status != OperationStatus.POSTED) 0L
-            else if (op.date.isAfter(after) && !op.date.isAfter(asOf)) effect(op, accountId)
-            else 0L
+        if (asOf < account.openingDate && snapshot == null) return 0L
+        val order = compareBy<Operation>({ it.date }, { it.recordedAt }, { it.id })
+        val events = operations.filter { it.status == OperationStatus.POSTED &&
+            it.date > after && it.date <= asOf && (it.accountId == accountId || it.toAccountId == accountId) }
+        val valuation = events.filter { it.accountId == accountId && it.shareBp() != null }
+            .maxWithOrNull(order)
+        val start = valuation?.let { shareValue(it.amountKopecks, checkNotNull(it.shareBp())) } ?: base
+        return start + events.sumOf { op ->
+            if (valuation == null || order.compare(op, valuation) > 0) effect(op, accountId) else 0L
         }
-        return base + delta
     }
 
     fun netWorth(
@@ -74,9 +78,10 @@ object Balances {
         accounts: List<Account>,
         snapshots: List<Snapshot>,
         operations: List<Operation>,
+        valueAt: ((LocalDate) -> Long)? = null,
     ): List<Long> {
         val active = accounts.filter { !it.archived }
-        if (active.isEmpty() || to.isBefore(from)) return emptyList()
+        if ((active.isEmpty() && valueAt == null) || to.isBefore(from)) return emptyList()
         val span = ChronoUnit.DAYS.between(from, to).toInt().coerceAtLeast(0)
         val step = when {
             span <= 31 -> 1
@@ -90,7 +95,7 @@ object Balances {
             cursor = cursor.plusDays(step.toLong())
         }
         if (dates.last() != to) dates += to
-        return dates.map { netWorth(it, active, snapshots, operations) }
+        return dates.map { valueAt?.invoke(it) ?: netWorth(it, active, snapshots, operations) }
     }
 
     fun effect(op: Operation, accountId: String): Long = when (op.type) {

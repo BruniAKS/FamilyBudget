@@ -46,15 +46,20 @@ fun AccountEntity.toDomain() = Account(
     sort = sort,
     iconKey = iconKey,
     colorIdx = colorIdx,
-    isReserve = isReserve,
-    capitalBucket = runCatching { CapitalBucket.valueOf(capitalBucket) }.getOrElse {
-        when {
-            groupName == CapitalGroup.PROPERTY.name -> CapitalBucket.PROPERTY
-            isReserve -> CapitalBucket.RESERVE
-            else -> CapitalBucket.CASH
-        }
-    },
+    isReserve = resolvedBucket() != CapitalBucket.CASH,
+    capitalBucket = resolvedBucket(),
 )
+
+internal fun AccountEntity.resolvedBucket(): CapitalBucket {
+    val bucket = CapitalBucket.entries.find { it.name == capitalBucket }
+    // v5 seed rows inherited CASH by default even when the group was explicitly reserve.
+    return when {
+        bucket != null && bucket != CapitalBucket.CASH -> bucket
+        groupName == CapitalGroup.PROPERTY.name -> CapitalBucket.PROPERTY
+        isReserve || groupName == CapitalGroup.INVESTMENTS.name || groupName == CapitalGroup.RESERVE.name -> CapitalBucket.RESERVE
+        else -> CapitalBucket.CASH
+    }
+}
 
 fun CategoryGroupEntity.toDomain() = CategoryGroup(
     id = id,

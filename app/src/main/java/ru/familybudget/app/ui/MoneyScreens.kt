@@ -94,6 +94,8 @@ import ru.familybudget.core.text.Ru
 import java.io.File
 import java.time.LocalDate
 import java.time.YearMonth
+import ru.familybudget.core.balance.ownFlow
+import ru.familybudget.core.balance.externalFunding
 import java.time.temporal.ChronoUnit
 import javax.inject.Inject
 import kotlin.math.abs
@@ -419,6 +421,25 @@ private fun ObligationsBlock(ledger: Ledger, month: YearMonth, onCredit: (String
     val penalties = Credits.penaltiesInPeriod(null, ledger.operations, from, asOf)
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(palette.card).padding(16.dp)) {
         Text("Обязательства", color = palette.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        val events = ledger.operations.filter { it.date in from..asOf && it.status == OperationStatus.POSTED }
+        val earned = events.filter { it.type == OperationType.INCOME }.sumOf { it.ownFlow() }
+        val free = events.sumOf { it.ownFlow() }
+        val borrowed = events.filter { it.externalFunding() && (it.creditId != null || it.categoryId == ru.familybudget.core.category.Taxonomy.CREDIT_INCOME) }.sumOf { it.amountKopecks }
+        val reserve = events.filter { op ->
+            op.categoryId == ru.familybudget.core.category.Taxonomy.INVEST_WITHDRAW ||
+                (op.type == OperationType.TRANSFER && ledger.accounts.any { it.id == op.accountId && it.capitalBucket == CapitalBucket.RESERVE } &&
+                    ledger.accounts.any { it.id == op.toAccountId && it.capitalBucket == CapitalBucket.CASH })
+        }.sumOf { it.amountKopecks }
+        val load = if (earned <= 0) "Нет данных" else paid.toBigDecimal().movePointRight(2)
+            .divide(earned.toBigDecimal(), 1, java.math.RoundingMode.HALF_UP).toPlainString().replace('.', ',') + "%"
+        Text("Свои доходы · " + Kopecks(earned).formatRub(), color = palette.ink)
+        Text("Расходы · " + Kopecks(earned - free).formatRub(), color = palette.ink)
+        Text("От доходов осталось · " + Kopecks(free).formatRub(), color = palette.ink)
+        Text("Из резерва · " + Kopecks(reserve).formatRub(), color = palette.muted)
+        Text("Получено в кредит · " + Kopecks(borrowed).formatRub(), color = palette.muted)
+        Text("Платежи / свои доходы · $load", color = palette.ink)
+        if (events.any { it.externalFunding() && it.creditId == null && it.linkedOperationId == null })
+            Text("Проверьте старые поступления без связи с кредитом или резервом в разделе «Доходы».", color = palette.negative)
         Text("долг ${Kopecks(debt).formatRub()}", color = palette.negative, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
         Text(
             "Платежи по кредитам за месяц: ${Kopecks(paid).formatRub()} (проценты ${Kopecks(interest).formatRub()})" +
@@ -469,10 +490,17 @@ fun CapitalRoute(onAccounts: () -> Unit, onCredit: (String?) -> Unit = {}) {
     val asOf = if (month == YearMonth.from(today) && today.dayOfMonth < month.lengthOfMonth()) today else month.atEndOfMonth()
     val accounts = ledger.accounts.filter { !it.archived }
     fun balance(id: String, date: LocalDate) = Balances.balanceAt(id, date, ledger.accounts, ledger.snapshots, ledger.operations)
-    val net = Balances.netWorthWithDebt(asOf, accounts, ledger.snapshots, ledger.operations, ledger.credits)
-    val prev = accounts.sumOf { balance(it.id, month.minusMonths(1).atEndOfMonth()) }
-    val start = accounts.sumOf { balance(it.id, Ru.earliestDay().minusDays(1)) }
-    val points = Balances.netWorthSeries(month.atDay(1), asOf, accounts, ledger.snapshots, ledger.operations)
+    val modes = listOf("Активы", "Долги", "Чистый капитал")
+    var mode by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
+    fun metric(date: LocalDate): Long = when (mode) {
+        0 -> Balances.netWorth(date, accounts, ledger.snapshots, ledger.operations)
+        1 -> Credits.totalOutstanding(ledger.credits, ledger.operations, date)
+        else -> Balances.netWorthWithDebt(date, accounts, ledger.snapshots, ledger.operations, ledger.credits)
+    }
+    val net = metric(asOf)
+    val prev = metric(month.atDay(1).minusDays(1))
+    val start = metric(asOf.withDayOfYear(1).minusDays(1))
+    val points = Balances.netWorthSeries(month.atDay(1), asOf, accounts, ledger.snapshots, ledger.operations, ::metric)
     var snapshot by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     val staleProperty = accounts.any {
@@ -481,11 +509,18 @@ fun CapitalRoute(onAccounts: () -> Unit, onCredit: (String?) -> Unit = {}) {
     val reserveAccounts = accounts.filter { it.capitalBucket == CapitalBucket.RESERVE }
     val cashAccounts = accounts.filter { it.capitalBucket == CapitalBucket.CASH }
     val propertyAccounts = accounts.filter { it.capitalBucket == CapitalBucket.PROPERTY }
-    val creditsTotal = ledger.credits.filter { !it.closed }.sumOf { Credits.outstanding(it, ledger.operations) }
+    val creditsTotal = Credits.totalOutstanding(ledger.credits, ledger.operations, asOf)
 
     Column(Modifier.fillMaxSize().background(palette.page).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
         TitleMonth("Капитал", month, { vm.shift(-1) }, { vm.shift(1) })
+        Row {
+            modes.forEachIndexed { index, label ->
+                TextButton(onClick = { mode = index }) { Text(if (mode == index) "✓ $label" else label) }
+            }
+        }
         CapitalContent(
+            metricLabel = modes[mode],
+            movableAccounts = accounts.filter { it.capitalBucket == CapitalBucket.MOVABLE },
             asOfLabel = Ru.dayMonth(asOf),
             net = net,
             monthDelta = net - prev,
@@ -509,7 +544,7 @@ fun CapitalRoute(onAccounts: () -> Unit, onCredit: (String?) -> Unit = {}) {
                 .clip(RoundedCornerShape(24.dp))
                 .background(palette.incomeBg)
                 .clickable {
-                    draft = accounts.associate { it.id to (balance(it.id, asOf) / 100).toString() }
+                    draft = accounts.associate { it.id to ru.familybudget.core.money.editableAmount(balance(it.id, asOf)) }
                     snapshot = true
                 }
                 .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -523,6 +558,7 @@ fun CapitalRoute(onAccounts: () -> Unit, onCredit: (String?) -> Unit = {}) {
     if (snapshot) {
         FullScreenEditDialog(
             title = "Остатки на ${Ru.dayMonthYear(asOf)}",
+            canSave = draft.isNotEmpty() && draft.values.all { exactAmount(it) != null },
             onDismiss = { snapshot = false },
             onSave = {
                 vm.saveSnapshot(asOf, draft.mapValues { parseAmount(it.value).value })
@@ -557,17 +593,20 @@ fun CapitalContent(
     balanceOf: (String) -> Long,
     onEdit: () -> Unit = {},
     staleProperty: Boolean = false,
+    metricLabel: String = "Чистый капитал",
+    movableAccounts: List<ru.familybudget.core.model.Account> = emptyList(),
 ) {
     val palette = LocalPalette.current
     val reserveTotal = reserveAccounts.sumOf { balanceOf(it.id) }
     val cashTotal = cashAccounts.sumOf { balanceOf(it.id) }
     val propertyTotal = propertyAccounts.sumOf { balanceOf(it.id) }
-    val positiveTotal = (reserveTotal.coerceAtLeast(0) + cashTotal.coerceAtLeast(0) + propertyTotal.coerceAtLeast(0)).coerceAtLeast(1L)
+    val movableTotal = movableAccounts.sumOf { balanceOf(it.id) }
+    val positiveTotal = (movableTotal.coerceAtLeast(0) + reserveTotal.coerceAtLeast(0) + cashTotal.coerceAtLeast(0) + propertyTotal.coerceAtLeast(0))
 
     Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(palette.capitalBg).padding(top = 18.dp, bottom = 8.dp)) {
             Column(Modifier.padding(horizontal = 18.dp)) {
-                Text("Чистый капитал · на $asOfLabel", color = palette.ink.copy(alpha = 0.7f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("$metricLabel · на $asOfLabel", color = palette.ink.copy(alpha = 0.7f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 AutoFitText(
                     text = Kopecks(net).formatRub(),
                     color = palette.ink,
@@ -577,7 +616,7 @@ fun CapitalContent(
                     maxLines = 1,
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
                 )
-                val deltaColor = if (monthDelta >= 0) palette.positive else palette.negative
+                val deltaColor = if ((monthDelta >= 0) != (metricLabel == "Долги")) palette.positive else palette.negative
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -613,11 +652,13 @@ fun CapitalContent(
             reserveTotal = reserveTotal,
             cashTotal = cashTotal,
             propertyTotal = propertyTotal,
+            movableTotal = movableTotal,
             creditsTotal = creditsTotal,
             positiveTotal = positiveTotal,
         )
         CapitalBucketCard("Резервный фонд", reserveTotal, reserveAccounts, palette.capitalBg, balanceOf, onEdit)
         CapitalBucketCard("Денежные средства", cashTotal, cashAccounts, palette.card, balanceOf, onEdit)
+        if (movableAccounts.isNotEmpty()) CapitalBucketCard("Движимое имущество", movableTotal, movableAccounts, palette.card, balanceOf, onEdit)
         if (propertyAccounts.isNotEmpty()) {
             CapitalBucketCard("Недвижимость", propertyTotal, propertyAccounts, palette.card, balanceOf, onEdit)
         }
@@ -629,15 +670,22 @@ private fun CapitalStructureSection(
     reserveTotal: Long,
     cashTotal: Long,
     propertyTotal: Long,
+    movableTotal: Long,
     creditsTotal: Long,
     positiveTotal: Long,
 ) {
     val palette = LocalPalette.current
+    fun portion(value: Long) = when {
+        value < 0 -> "Отрицательный остаток"
+        positiveTotal <= 0 -> "Нет положительных активов"
+        else -> shareLabel(value, positiveTotal) + " активов"
+    }
     SectionTitle("Структура капитала")
     val barItems = listOf(
         PaletteColors.colorFor(4) to reserveTotal,
         PaletteColors.colorFor(2) to cashTotal,
         PaletteColors.colorFor(0) to propertyTotal,
+        PaletteColors.colorFor(5) to movableTotal,
     ).filter { it.second > 0L }
     if (barItems.isNotEmpty()) {
         Row(Modifier.fillMaxWidth().height(14.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -647,9 +695,10 @@ private fun CapitalStructureSection(
         }
     }
     Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-        StructureRow("Резервный фонд", "safe", 4, reserveTotal, "${shareLabel(reserveTotal, positiveTotal)} активов")
-        StructureRow("Денежные средства", "wallet", 2, cashTotal, "${shareLabel(cashTotal, positiveTotal)} активов")
-        StructureRow("Недвижимость", "building", 0, propertyTotal, "${shareLabel(propertyTotal, positiveTotal)} активов")
+        StructureRow("Резервный фонд", "safe", 4, reserveTotal, portion(reserveTotal))
+        StructureRow("Денежные средства", "wallet", 2, cashTotal, portion(cashTotal))
+        StructureRow("Движимое имущество", "car", 5, movableTotal, portion(movableTotal))
+        StructureRow("Недвижимость", "building", 0, propertyTotal, portion(propertyTotal))
         StructureRow(
             title = "Кредиты",
             iconKey = "percent",

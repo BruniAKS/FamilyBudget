@@ -13,7 +13,7 @@ enum class TransferDirection { OUT, IN }
 
 enum class CapitalGroup { RESERVE, INVESTMENTS, ACCOUNTS, CASH, PROPERTY }
 
-enum class CapitalBucket { CASH, RESERVE, PROPERTY }
+enum class CapitalBucket { CASH, RESERVE, PROPERTY, MOVABLE }
 
 enum class Frequency { WEEKLY, MONTHLY, QUARTERLY, YEARLY }
 

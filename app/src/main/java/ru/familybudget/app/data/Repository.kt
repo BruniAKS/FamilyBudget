@@ -81,7 +81,6 @@ class BudgetRepository @Inject constructor(
                     listOf(MemberEntity(Ids.OWNER, Ids.HOUSEHOLD, "Я", "OWNER", 0xFF1B6B42, now, false)),
                 )
                 dao.insertCategories(Taxonomy.categories.map { it.toEntity(now) })
-                dao.insertAccounts(defaultAccounts(now))
             }
         }
         ensureTaxonomy()
@@ -111,7 +110,13 @@ class BudgetRepository @Inject constructor(
         creditId: String? = null,
         principalKopecks: Long? = null,
         isPenalty: Boolean = false,
-    ): String {
+    ): String = db.withTransaction {
+        if (type == OperationType.TRANSFER && toAccountId != null) {
+            val target = dao.account(toAccountId)
+            if (target != null && date.toString() < target.openingDate) {
+                dao.insertAccounts(listOf(target.copy(openingDate = date.toString(), updatedAt = now())))
+            }
+        }
         val account = dao.account(accountId)
         if (account != null && date.isBefore(LocalDate.parse(account.openingDate))) {
             val moved = account.copy(openingDate = date.toString(), updatedAt = now())
@@ -146,20 +151,32 @@ class BudgetRepository @Inject constructor(
             isPenalty = isPenalty || existing?.isPenalty == true,
         )
         dao.insertOperation(entity)
+        existing?.linkedOperationId?.let { other ->
+            dao.operation(other)?.takeIf { it.linkedOperationId == newId && existing.categoryId == Taxonomy.INVEST_WITHDRAW }?.let {
+                dao.insertOperation(it.copy(amountKopecks = amount, date = entity.date, recordedAt = entity.recordedAt, updatedAt = now()))
+            }
+        }
         Ids.lastSavedId = newId
         if (type == OperationType.CAPITAL) touchValuation(accountId, date)
         sync.pushOperation(entity)
-        return newId
+        newId
     }
 
-    suspend fun deleteOperation(id: String) {
-        val op = dao.operation(id) ?: return
+    suspend fun deleteOperation(id: String): Unit = db.withTransaction {
+        val op = dao.operation(id) ?: return@withTransaction
+        if (op.type == OperationType.INCOME.name && op.creditId != null) {
+            if (dao.operations().any { it.creditId == op.creditId && it.type == OperationType.EXPENSE.name }) return@withTransaction
+            dao.credit(op.creditId)?.let { dao.insertCredit(it.copy(deleted = true, updatedAt = now())) }
+        }
         markOperationDeleted(op, true)
         op.linkedOperationId?.let { linked -> dao.operation(linked)?.let { markOperationDeleted(it, true) } }
     }
 
-    suspend fun restoreOperation(id: String) {
-        val op = dao.operation(id) ?: return
+    suspend fun restoreOperation(id: String): Unit = db.withTransaction {
+        val op = dao.operation(id) ?: return@withTransaction
+        if (op.type == OperationType.INCOME.name && op.creditId != null) {
+            dao.creditsEvery().find { it.id == op.creditId }?.let { dao.insertCredit(it.copy(deleted = false, updatedAt = now())) }
+        }
         markOperationDeleted(op, false)
         op.linkedOperationId?.let { linked -> dao.operation(linked)?.let { markOperationDeleted(it, false) } }
     }
@@ -754,33 +771,20 @@ class BudgetRepository @Inject constructor(
         date: LocalDate,
         comment: String,
         recordedAt: java.time.LocalDateTime,
-    ): String {
-        val existing = id?.let { dao.operation(it) }
-        val incomeId = id ?: Ids.new()
-        val capitalId = existing?.linkedOperationId ?: Ids.new()
-        val hid = dao.meta()?.householdId ?: Ids.HOUSEHOLD
-        val stamp = now()
-        val millis = recordedAt.toEpochMillis()
-        val income = OperationEntity(
-            incomeId, hid, OperationType.INCOME.name, amount, null, Taxonomy.INVEST_WITHDRAW, targetAccountId, null, memberId,
-            date.toString(), comment.trim(), existing?.source ?: OperationSource.MANUAL.name, OperationStatus.POSTED.name,
-            existing?.fingerprint, existing?.altFingerprint, existing?.plannedOccurrenceId, millis, stamp, false, capitalId, null, null,
-        )
-        val capital = OperationEntity(
-            capitalId, hid, OperationType.CAPITAL.name, amount, TransferDirection.OUT.name, null, investmentAccountId, null, memberId,
-            date.toString(), "Вывод с инвест.счета", OperationSource.MANUAL.name, OperationStatus.POSTED.name,
-            null, null, null, millis, stamp, false, incomeId, null, null,
-        )
-        dao.insertOperation(income)
-        dao.insertOperation(capital)
-        Ids.lastSavedId = incomeId
-        sync.pushOperation(income)
-        sync.pushOperation(capital)
-        return incomeId
+    ): String = db.withTransaction {
+        saveManual(id, OperationType.TRANSFER, amount, null, null, investmentAccountId,
+            targetAccountId, memberId, date, comment.ifBlank { "Вывод из резерва" }, recordedAt)
     }
 
-    suspend fun moveOperationDate(id: String, date: LocalDate) {
-        val op = dao.operation(id) ?: return
+    suspend fun moveOperationDate(id: String, date: LocalDate): Unit = db.withTransaction {
+        val op = dao.operation(id) ?: return@withTransaction
+        if (op.creditId != null) {
+            val credit = dao.credit(op.creditId) ?: return@withTransaction
+            if (op.type == OperationType.INCOME.name) {
+                if (dao.operations().any { it.creditId == credit.id && it.type == OperationType.EXPENSE.name && it.date < date.toString() }) return@withTransaction
+                dao.insertCredit(credit.copy(startDate = date.toString(), updatedAt = now()))
+            } else if (date.toString() < credit.startDate) return@withTransaction
+        }
         val time = op.recordedAt.toLocalDateTime(LocalDate.parse(op.date)).toLocalTime()
         val moved = op.copy(date = date.toString(), recordedAt = java.time.LocalDateTime.of(date, time).toEpochMillis(), updatedAt = now())
         dao.insertOperation(moved)
@@ -801,7 +805,7 @@ class BudgetRepository @Inject constructor(
         sync.pushAccount(updated)
     }
 
-    suspend fun saveCredit(credit: Credit, receiveNow: Boolean): String {
+    suspend fun saveCredit(credit: Credit, receiveNow: Boolean): String = db.withTransaction {
         val hid = dao.meta()?.householdId ?: Ids.HOUSEHOLD
         val id = credit.id.ifBlank { Ids.new() }
         val fresh = dao.credit(id) == null
@@ -811,17 +815,24 @@ class BudgetRepository @Inject constructor(
             credit.comment.trim(), credit.closed, now(), false,
         )
         dao.insertCredit(entity)
+        if (!fresh) {
+            dao.operations().firstOrNull { it.creditId == id && it.type == OperationType.INCOME.name }?.let {
+                dao.insertOperation(it.copy(amountKopecks = credit.principalKopecks, accountId = credit.accountId,
+                    principalKopecks = null, date = entity.startDate, updatedAt = now()))
+            }
+        }
         if (fresh && receiveNow) {
             saveManual(
                 null, OperationType.INCOME, credit.principalKopecks, null, Taxonomy.CREDIT_INCOME, credit.accountId, null, null,
-                credit.startDate, credit.name, java.time.LocalDateTime.of(credit.startDate, java.time.LocalTime.NOON), id, credit.principalKopecks,
+                credit.startDate, credit.name, java.time.LocalDateTime.of(credit.startDate, java.time.LocalTime.NOON), id, null,
             )
         }
-        return id
+        id
     }
 
-    suspend fun deleteCredit(id: String) {
-        val entity = dao.credit(id) ?: return
+    suspend fun deleteCredit(id: String): Unit = db.withTransaction {
+        val entity = dao.credit(id) ?: return@withTransaction
+        dao.operations().filter { it.creditId == id }.forEach { markOperationDeleted(it, true) }
         dao.insertCredit(entity.copy(deleted = true, updatedAt = now()))
     }
 
@@ -893,7 +904,7 @@ class BudgetRepository @Inject constructor(
 
     private suspend fun touchValuation(accountId: String, date: LocalDate) {
         val account = dao.account(accountId) ?: return
-        if (account.groupName != CapitalGroup.PROPERTY.name) return
+        if (account.groupName != CapitalGroup.PROPERTY.name || (account.valuationDate ?: "") > date.toString()) return
         val updated = account.copy(valuationDate = date.toString(), updatedAt = now())
         dao.insertAccounts(listOf(updated))
         sync.pushAccount(updated)
@@ -904,21 +915,27 @@ class BudgetRepository @Inject constructor(
         groupId = groupId, iconKey = iconKey, colorIdx = colorIdx,
     )
 
-    private fun defaultAccounts(stamp: Long): List<AccountEntity> {
-        fun acc(id: String, name: String, group: CapitalGroup, bank: String?) = AccountEntity(
-            id, Ids.HOUSEHOLD, name, group.name, bank, null, "RUB", 0, Ru.earliestDay().toString(), null, false, stamp, false,
-            showOnExpenses = group != CapitalGroup.INVESTMENTS && group != CapitalGroup.PROPERTY,
-            isReserve = group == CapitalGroup.RESERVE || group == CapitalGroup.INVESTMENTS || group == CapitalGroup.PROPERTY,
-        )
-        return listOf(
-            acc("acc_tbank", "Карта Т-Банк", CapitalGroup.ACCOUNTS, "tbank"),
-            acc("acc_vtb", "Карта ВТБ", CapitalGroup.ACCOUNTS, "vtb"),
-            acc("acc_cash", "Наличные", CapitalGroup.CASH, null),
-            acc("acc_reserve", "Резервный фонд", CapitalGroup.RESERVE, null),
-            acc("acc_invest", "Инвестиции", CapitalGroup.INVESTMENTS, null),
-        )
+    suspend fun valueAsset(asset: Account, full: Long, bp: Int, date: LocalDate, payer: String?, price: Long) {
+        db.withTransaction {
+            val fresh = asset.id.isBlank()
+            val id = if (fresh) Ids.new() else asset.id
+            if (fresh) saveAccount(asset.copy(id = id, openingDate = date, openingBalanceKopecks = 0, valuationDate = date))
+            else saveAccount(asset.copy(valuationDate = maxOf(asset.valuationDate ?: date, date)))
+            val paymentId = if (fresh && payer != null && price > 0) {
+                saveManual(null, OperationType.TRANSFER, price, TransferDirection.OUT, null, payer, null,
+                    null, date, "Покупка · " + asset.name)
+            } else null
+            val valuationId = saveManual(null, OperationType.CAPITAL, full, TransferDirection.IN,
+                ru.familybudget.core.balance.valuationKey(bp), id, null, null, date, "Оценка · " + asset.name)
+            if (paymentId != null) {
+                for ((a, b) in listOf(paymentId to valuationId, valuationId to paymentId)) {
+                    val linked = checkNotNull(dao.operation(a)).copy(linkedOperationId = b, updatedAt = now())
+                    dao.insertOperation(linked)
+                    sync.pushOperation(linked)
+                }
+            }
+        }
     }
-
 
     suspend fun importTableRows(rows: List<ImportedTableRow>): Int {
         if (rows.isEmpty()) return 0
