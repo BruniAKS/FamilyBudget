@@ -1,5 +1,8 @@
 package ru.familybudget.app.ui
 
+import ru.familybudget.core.money.editableAmount
+import ru.familybudget.core.money.positiveAmountOrNull
+
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -167,9 +170,13 @@ class MoreViewModel @Inject constructor(
     fun saveAccount(account: ru.familybudget.core.model.Account) = viewModelScope.launch { repository.saveAccount(account) }
     fun archiveAccount(id: String) = viewModelScope.launch { repository.archiveAccount(id, true) }
     fun saveCategory(category: Category) = viewModelScope.launch { repository.saveCategory(category) }
-    fun savePlanned(payment: PlannedPayment) = viewModelScope.launch { repository.savePlanned(payment) }
+    fun savePlanned(payment: PlannedPayment, done: () -> Unit) = viewModelScope.launch {
+        if (repository.savePlanned(payment)) done()
+    }
     fun deletePlanned(id: String) = viewModelScope.launch { repository.deletePlanned(id) }
-    fun confirm(id: String, amount: Long?) = viewModelScope.launch { repository.confirmOccurrence(id, amount) }
+    fun confirm(id: String, amount: Long?, done: (Boolean) -> Unit) = viewModelScope.launch {
+        done(repository.confirmOccurrence(id, amount))
+    }
     fun skip(id: String) = viewModelScope.launch { repository.skipOccurrence(id) }
     fun resolve(id: String, categoryId: String?, transferTo: String?, learn: Boolean) =
         viewModelScope.launch { repository.resolveReview(id, categoryId, transferTo, learn) }
@@ -521,9 +528,9 @@ fun PlannedEditRoute(id: String?, onBack: () -> Unit) {
     val vm: MoreViewModel = hiltViewModel()
     val ledger by vm.ledger.collectAsState()
     val existing = ledger.planned.firstOrNull { it.id == id }
-    var amount by remember(existing?.id) { mutableStateOf(existing?.let { (it.amountKopecks / 100).toString() } ?: "") }
-    var category by remember(existing?.id) { mutableStateOf(existing?.categoryId ?: ledger.categories.firstOrNull()?.id) }
-    var account by remember(existing?.id) { mutableStateOf(existing?.accountId ?: ledger.accounts.firstOrNull()?.id) }
+    var amount by remember(existing?.id) { mutableStateOf(existing?.let { editableAmount(it.amountKopecks) } ?: "") }
+    var category by remember(existing?.id) { mutableStateOf(existing?.categoryId ?: ledger.categories.firstOrNull { !it.archived }?.id) }
+    var account by remember(existing?.id) { mutableStateOf(existing?.accountId ?: ledger.accounts.firstOrNull { !it.archived }?.id) }
     var frequency by remember(existing?.id) { mutableStateOf(existing?.frequency ?: Frequency.MONTHLY) }
     var start by remember(existing?.id) { mutableStateOf(existing?.start?.toString() ?: Ru.earliestDay().toString()) }
     var end by remember(existing?.id) { mutableStateOf(existing?.end?.toString().orEmpty()) }
@@ -558,9 +565,10 @@ fun PlannedEditRoute(id: String?, onBack: () -> Unit) {
             val parsedStart = runCatching { LocalDate.parse(start) }.getOrNull() ?: return@PrimaryButton
             val parsedEnd = end.takeIf { it.isNotBlank() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
             vm.savePlanned(
-                PlannedPayment(id ?: "", cat, parseAmount(amount).value, frequency, acc, parsedStart, parsedEnd, comment, auto, true, null),
+                PlannedPayment(id ?: "", cat, positiveAmountOrNull(amount) ?: return@PrimaryButton,
+                    frequency, acc, parsedStart, parsedEnd, comment, auto, true, existing?.memberId),
+                onBack,
             )
-            onBack()
         }
         if (id != null) TextButton(onClick = { vm.deletePlanned(id); onBack() }) { Text("Удалить") }
     }
@@ -572,16 +580,21 @@ fun ConfirmRoute(id: String, onBack: () -> Unit) {
     val ledger by vm.ledger.collectAsState()
     val occ = ledger.occurrences.firstOrNull { it.id == id }
     val payment = ledger.planned.firstOrNull { it.id == occ?.plannedPaymentId }
-    var amount by remember(payment?.id) { mutableStateOf(((payment?.amountKopecks ?: 0L) / 100).toString()) }
+    var amount by remember(payment?.id) { mutableStateOf(editableAmount(payment?.amountKopecks ?: 0L)) }
+    var error by remember(id) { mutableStateOf("") }
     SimplePage("Подтвердить платёж", onBack) {
+        if (error.isNotBlank()) Text(error, color = LocalPalette.current.negative)
         if (payment == null) {
             Text("Платёж уже проведён или удалён", color = LocalPalette.current.muted)
         } else {
             Text(ledger.categories.firstOrNull { it.id == payment.categoryId }?.name ?: "", color = LocalPalette.current.ink, fontSize = 20.sp)
             OutlinedTextField(amount, { amount = it }, label = { Text("Сумма, ₽") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             PrimaryButton("Подтвердить") {
-                vm.confirm(id, parseAmount(amount).value)
-                onBack()
+                val value = positiveAmountOrNull(amount)
+                if (value == null) error = "Введите сумму больше нуля с точностью до копеек"
+                else vm.confirm(id, value) { ok ->
+                    if (ok) onBack() else error = "Проведение недоступно. Проверьте статью, счёт и статус платежа."
+                }
             }
             TextButton(onClick = { vm.skip(id); onBack() }) { Text("Пропустить") }
         }

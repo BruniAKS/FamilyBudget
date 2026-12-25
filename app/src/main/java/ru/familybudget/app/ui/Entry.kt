@@ -1,5 +1,8 @@
 package ru.familybudget.app.ui
 
+import ru.familybudget.core.money.editableAmount
+import ru.familybudget.core.money.positiveAmountOrNull
+
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -172,7 +175,7 @@ fun EntryRoute(
     embedded: Boolean = false,
 ) {
     if (operationId != null) {
-        EditOperationScreen(operationId, onClose)
+        EditOperationRoute(operationId, onClose) { }
         return
     }
     val vm: EntryViewModel = hiltViewModel()
@@ -971,29 +974,6 @@ private fun savedLabel(type: OperationType): String = when (type) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EditOperationScreen(operationId: String, onClose: () -> Unit) {
-    val vm: EntryViewModel = hiltViewModel()
-    val ledger by vm.ledger.collectAsState()
-    val op = ledger.operations.firstOrNull { it.id == operationId }
-    BackHandler(onBack = onClose)
-    if (op == null) {
-        Box(Modifier.fillMaxSize().background(LocalPalette.current.page))
-        return
-    }
-    val scope = rememberCoroutineScope()
-    EditOperationBody(op, ledger, onClose, onSave = { type, amount, categoryId, accountId, date, time, comment ->
-        scope.launch {
-            vm.save(op.id, type, amount, op.direction, categoryId, accountId, op.toAccountId, op.memberId, date, comment, LocalDateTime.of(date, time))
-            onClose()
-        }
-    }, onDelete = { done ->
-        vm.delete(op.id)
-        done()
-    }, onRestore = { vm.restore(op.id) })
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
 fun EditOperationBody(
     op: ru.familybudget.core.model.Operation,
     ledger: Ledger,
@@ -1003,7 +983,7 @@ fun EditOperationBody(
     onRestore: suspend () -> Unit,
 ) {
     val palette = LocalPalette.current
-    var raw by remember(op.id) { mutableStateOf((op.amountKopecks / 100).toString()) }
+    var raw by remember(op.id) { mutableStateOf(editableAmount(op.amountKopecks)) }
     var categoryId by remember(op.id) { mutableStateOf(op.categoryId) }
     var accountId by remember(op.id) { mutableStateOf(op.accountId) }
     var date by remember(op.id) { mutableStateOf(op.date) }
@@ -1072,7 +1052,7 @@ fun EditOperationBody(
             }
             PrimaryButton("Сохранить", modifier = Modifier.padding(top = 16.dp)) {
                 val account = accountId
-                val amount = ru.familybudget.core.money.parseAmount(raw).value
+                val amount = positiveAmountOrNull(raw) ?: return@PrimaryButton
                 if (account != null && amount > 0) onSave(op.type, amount, categoryId, account, date, time, comment)
             }
             Text(

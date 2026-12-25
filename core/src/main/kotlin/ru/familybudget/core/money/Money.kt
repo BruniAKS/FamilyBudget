@@ -147,3 +147,16 @@ fun computeSpendable(
         basedOnLimit = hasLimits,
     )
 }
+
+/** Strict input for editable amounts, unlike the permissive statement parser. */
+fun editableAmount(value: Long): String = Kopecks(value).toCsvNumber().removeSuffix(",00")
+
+fun positiveAmountOrNull(raw: String): Long? {
+    val text = raw.trim()
+    if (!Regex("[0-9]{1,17}([.,][0-9]{1,2})?").matches(text)) return null
+    return try {
+        parseAmount(text).value.takeIf { it > 0L }
+    } catch (_: ArithmeticException) {
+        null
+    }
+}

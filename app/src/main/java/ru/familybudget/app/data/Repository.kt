@@ -167,10 +167,17 @@ class BudgetRepository @Inject constructor(
     private suspend fun markOperationDeleted(op: OperationEntity, deleted: Boolean) {
         val updated = op.copy(deleted = deleted, updatedAt = now())
         dao.insertOperation(updated)
-        if (deleted && op.plannedOccurrenceId != null) {
+        if (op.plannedOccurrenceId != null) {
             val occ = dao.occurrence(op.plannedOccurrenceId)
-            if (occ != null) {
-                val reset = occ.copy(status = OccurrenceStatus.PENDING.name, operationId = null, amountKopecks = null, updatedAt = now())
+            if (occ != null && (occ.operationId == op.id || (!deleted && occ.operationId == null))) {
+                // A deleted payment must not be charged again on the next worker run.
+                val reset = occ.copy(
+                    status = if (deleted) OccurrenceStatus.SKIPPED.name else OccurrenceStatus.POSTED.name,
+                    operationId = if (deleted) null else op.id,
+                    amountKopecks = if (deleted) null else op.amountKopecks,
+                    notified = true,
+                    updatedAt = now(),
+                )
                 dao.insertOccurrences(listOf(reset))
                 sync.pushOccurrence(reset)
             }
@@ -394,7 +401,8 @@ class BudgetRepository @Inject constructor(
         sync.pushSnapshot(entity, lines)
     }
 
-    suspend fun savePlanned(payment: PlannedPayment) {
+    suspend fun savePlanned(payment: PlannedPayment): Boolean {
+        if (payment.amountKopecks <= 0 || payment.end?.isBefore(payment.start) == true) return false
         val hid = dao.meta()?.householdId ?: Ids.HOUSEHOLD
         val id = payment.id.ifBlank { Ids.new() }
         val entity = PlannedEntity(
@@ -402,12 +410,21 @@ class BudgetRepository @Inject constructor(
             payment.start.toString(), payment.end?.toString(), payment.comment.trim(), payment.autoPost,
             payment.mandatory, payment.memberId, now(), false,
         )
-        db.withTransaction {
+        val saved = db.withTransaction {
+            if (activeCategory(entity) == null) return@withTransaction false
+            val previous = dao.planned(id)
             dao.insertPlanned(entity)
-            dao.deletePending(id)
+            if (previous != null && (previous.accountId != entity.accountId || previous.categoryId != entity.categoryId ||
+                    previous.start != entity.start || previous.end != entity.end ||
+                    !previous.frequency.equals(entity.frequency, ignoreCase = true))) {
+                dao.deletePending(id)
+            }
+            true
         }
+        if (!saved) return false
         sync.pushPlanned(entity)
         ensureOccurrences()
+        return true
     }
 
     suspend fun deletePlanned(id: String) {
@@ -420,69 +437,83 @@ class BudgetRepository @Inject constructor(
         sync.pushPlanned(updated)
     }
 
-    suspend fun confirmOccurrence(id: String, amount: Long?) {
-        val occ = dao.occurrence(id) ?: return
-        if (occ.status.equals(OccurrenceStatus.POSTED.name, ignoreCase = true)) return
-        val planned = dao.planned(occ.plannedPaymentId) ?: return
-        val category = dao.category(planned.categoryId)
-        val type = if (category?.kind == CategoryKind.INCOME.name) OperationType.INCOME else OperationType.EXPENSE
-        val value = amount ?: planned.amountKopecks
-        val op = OperationEntity(
-            id = Ids.new(),
-            householdId = planned.householdId,
-            type = type.name,
-            amountKopecks = value,
-            direction = null,
-            categoryId = planned.categoryId,
-            accountId = planned.accountId,
-            toAccountId = null,
-            memberId = planned.memberId,
-            date = occ.due,
-            comment = planned.comment,
-            source = OperationSource.PLANNED.name,
-            status = OperationStatus.POSTED.name,
-            fingerprint = "planned:${occ.id}",
-            altFingerprint = null,
-            plannedOccurrenceId = occ.id,
-            recordedAt = java.time.LocalDate.parse(occ.due).atTime(12, 0).toEpochMillis(),
-            updatedAt = now(),
-            deleted = false,
-        )
-        val updated = occ.copy(status = OccurrenceStatus.POSTED.name, amountKopecks = value, operationId = op.id, notified = true, updatedAt = now())
-        db.withTransaction {
+    private suspend fun activeCategory(payment: PlannedEntity): CategoryEntity? {
+        if (payment.deleted || payment.amountKopecks <= 0L) return null
+        val account = dao.account(payment.accountId) ?: return null
+        if (account.archived || account.deleted) return null
+        return dao.category(payment.categoryId)?.takeUnless { it.archived || it.deleted }
+    }
+
+    suspend fun confirmOccurrence(id: String, amount: Long?): Boolean {
+        val result = db.withTransaction {
+            val occ = dao.occurrence(id) ?: return@withTransaction null
+            val planned = dao.planned(occ.plannedPaymentId) ?: return@withTransaction null
+            val category = activeCategory(planned) ?: return@withTransaction null
+            if (!occ.canPost(planned, dao.occurrencesOf(planned.id))) return@withTransaction null
+            val type = if (category.kind == CategoryKind.INCOME.name) OperationType.INCOME else OperationType.EXPENSE
+            val value = amount ?: planned.amountKopecks
+            if (value <= 0) return@withTransaction null
+            val op = OperationEntity(
+                id = Ids.new(),
+                householdId = planned.householdId,
+                type = type.name,
+                amountKopecks = value,
+                direction = null,
+                categoryId = planned.categoryId,
+                accountId = planned.accountId,
+                toAccountId = null,
+                memberId = planned.memberId,
+                date = occ.due,
+                comment = planned.comment,
+                source = OperationSource.PLANNED.name,
+                status = OperationStatus.POSTED.name,
+                fingerprint = "planned:${occ.id}",
+                altFingerprint = null,
+                plannedOccurrenceId = occ.id,
+                recordedAt = java.time.LocalDate.parse(occ.due).atTime(12, 0).toEpochMillis(),
+                updatedAt = now(),
+                deleted = false,
+            )
+            val updated = occ.copy(status = OccurrenceStatus.POSTED.name, amountKopecks = value, operationId = op.id, notified = true, updatedAt = now())
             dao.insertOperation(op)
             dao.insertOccurrences(listOf(updated))
-        }
-        sync.pushOperation(op)
-        sync.pushOccurrence(updated)
+            op to updated
+        } ?: return false
+        sync.pushOperation(result.first)
+        sync.pushOccurrence(result.second)
+        return true
     }
 
     suspend fun skipOccurrence(id: String) {
-        val occ = dao.occurrence(id) ?: return
-        val updated = occ.copy(status = OccurrenceStatus.SKIPPED.name, notified = true, updatedAt = now())
-        dao.insertOccurrences(listOf(updated))
+        val updated = db.withTransaction {
+            val occ = dao.occurrence(id) ?: return@withTransaction null
+            if (!occ.status.equals(OccurrenceStatus.PENDING.name, true)) return@withTransaction null
+            occ.copy(status = OccurrenceStatus.SKIPPED.name, notified = true, updatedAt = now())
+                .also { dao.insertOccurrences(listOf(it)) }
+        } ?: return
         sync.pushOccurrence(updated)
     }
 
     suspend fun ensureOccurrences(today: LocalDate = LocalDate.now()) {
         val horizon = today.plusMonths(14)
-        val created = mutableListOf<OccurrenceEntity>()
-        dao.plannedAll().forEach { payment ->
-            val start = LocalDate.parse(payment.start)
-            val end = payment.end?.let(LocalDate::parse)
-            val until = if (end != null && end.isBefore(horizon)) end else horizon
-            val have = dao.occurrencesOf(payment.id).map { it.due }.toSet()
-            val freq = runCatching { enumValueOf<Frequency>(payment.frequency) }.getOrDefault(Frequency.MONTHLY)
-            Recurrence.occurrences(start, end, freq, start, until)
-                .filter { it.toString() !in have }
-                .forEach { date ->
-                    created += OccurrenceEntity(Ids.new(), payment.id, date.toString(), OccurrenceStatus.PENDING.name, null, null, false, now())
-                }
+        val created = db.withTransaction {
+            // Read and insert under the same lock: startup and WorkManager may overlap.
+            val rows = mutableListOf<OccurrenceEntity>()
+            for (payment in dao.plannedAll()) {
+                if (activeCategory(payment) == null) continue
+                val schedule = payment.validSchedule() ?: continue
+                val have = dao.occurrencesOf(payment.id).map { it.due }.toSet()
+                Recurrence.occurrences(schedule.start, schedule.end, schedule.frequency, today, horizon)
+                    .filter { it.toString() !in have }
+                    .forEach { date ->
+                        rows += OccurrenceEntity(Ids.new(), payment.id, date.toString(),
+                            OccurrenceStatus.PENDING.name, null, null, false, now())
+                    }
+            }
+            if (rows.isNotEmpty()) dao.insertOccurrences(rows)
+            rows
         }
-        if (created.isNotEmpty()) {
-            dao.insertOccurrences(created)
-            created.forEach { sync.pushOccurrence(it) }
-        }
+        created.forEach { sync.pushOccurrence(it) }
     }
 
     suspend fun runAutomations(today: LocalDate): AutomationResult {
@@ -497,15 +528,20 @@ class BudgetRepository @Inject constructor(
         }
         due.forEach { occ ->
             val payment = planned[occ.plannedPaymentId] ?: return@forEach
-            val category = dao.category(payment.categoryId)?.name ?: "Платёж"
+            val category = activeCategory(payment)?.name ?: return@forEach
             val amount = Kopecks(payment.amountKopecks).formatRub()
             if (payment.autoPost) {
-                confirmOccurrence(occ.id, null)
+                if (!confirmOccurrence(occ.id, null)) return@forEach
                 notices += DueNotice(occ.id, "Платёж проведён", "$category · $amount", true)
             } else if (!occ.notified) {
+                val marked = db.withTransaction {
+                    val current = dao.occurrence(occ.id) ?: return@withTransaction null
+                    if (current.notified || !current.canPost(payment, dao.occurrencesOf(payment.id))) {
+                        return@withTransaction null
+                    }
+                    current.copy(notified = true, updatedAt = now()).also { dao.insertOccurrences(listOf(it)) }
+                } ?: return@forEach
                 notices += DueNotice(occ.id, "Плановый платёж", "$category · $amount. Подтвердите или измените сумму.", false)
-                val marked = occ.copy(notified = true, updatedAt = now())
-                dao.insertOccurrences(listOf(marked))
                 sync.pushOccurrence(marked)
             }
         }

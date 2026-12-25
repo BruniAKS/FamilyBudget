@@ -1,5 +1,8 @@
 package ru.familybudget.app.ui
 
+import ru.familybudget.core.money.editableAmount
+import ru.familybudget.core.money.positiveAmountOrNull
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +17,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -53,9 +61,12 @@ class AutopayViewModel @Inject constructor(
     private val repository: BudgetRepository,
 ) : ViewModel() {
     val ledger = session.ledger
-    fun save(payment: PlannedPayment, onDone: () -> Unit) = viewModelScope.launch {
-        repository.savePlanned(payment.copy(autoPost = true, mandatory = true))
-        repository.runAutomations(LocalDate.now())
+    fun save(payment: PlannedPayment, onDone: () -> Unit, onError: (String) -> Unit) = viewModelScope.launch {
+        if (!repository.savePlanned(payment)) {
+            onError("Проверьте счёт, статью и даты платежа")
+            return@launch
+        }
+        if (payment.autoPost) repository.runAutomations(LocalDate.now())
         onDone()
     }
     fun delete(id: String, onDone: () -> Unit) = viewModelScope.launch {
@@ -65,19 +76,19 @@ class AutopayViewModel @Inject constructor(
 }
 
 @Composable
-fun AutopayRoute(onBack: () -> Unit, onEdit: (String?) -> Unit) {
+fun AutopayRoute(onBack: () -> Unit, onEdit: (String?) -> Unit, onConfirm: (String) -> Unit) {
     val vm: AutopayViewModel = hiltViewModel()
     val ledger by vm.ledger.collectAsState()
-    AutopayBody(ledger, onBack, onEdit)
+    AutopayBody(ledger, onBack, onEdit, onConfirm)
 }
 
 @Composable
 fun AutopayPreview() = AutopayBody(previewLedger().copy(planned = previewLedger().planned.map { it.copy(autoPost = true) }), {}, {})
 
 @Composable
-fun AutopayBody(ledger: Ledger, onBack: () -> Unit, onEdit: (String?) -> Unit) {
+fun AutopayBody(ledger: Ledger, onBack: () -> Unit, onEdit: (String?) -> Unit, onConfirm: (String) -> Unit = {}) {
     val palette = LocalPalette.current
-    val items = ledger.planned.filter { it.autoPost }
+    val items = ledger.planned
     Column(Modifier.fillMaxSize().background(palette.page).verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("‹ Автоплатежи", color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable(onClick = onBack))
         items.forEach { payment ->
@@ -88,6 +99,21 @@ fun AutopayBody(ledger: Ledger, onBack: () -> Unit, onEdit: (String?) -> Unit) {
                 Text(payment.comment, color = palette.muted, fontSize = 12.sp)
                 Text("${Kopecks(payment.amountKopecks).formatRub()} · ${scheduleText(payment)}", color = palette.ink, fontSize = 13.sp)
                 Text(account?.name ?: "", color = palette.muted, fontSize = 12.sp)
+                if (category?.archived != false || account?.archived != false) {
+                    Text("Приостановлен. Выберите действующие статью и счёт", color = palette.negative)
+                } else if (!payment.autoPost) {
+                    val due = ledger.occurrences.filter {
+                        it.plannedPaymentId == payment.id && it.status == ru.familybudget.core.model.OccurrenceStatus.PENDING &&
+                            it.operationId == null && !it.due.isAfter(LocalDate.now())
+                    }.minByOrNull { it.due }
+                    if (due == null) {
+                        Text("С подтверждением", color = palette.muted)
+                    } else {
+                        TextButton(onClick = { onConfirm(due.id) }) {
+                            Text("Подтвердить за ${due.due}", color = palette.ink)
+                        }
+                    }
+                }
             }
         }
         Text("Добавить", color = palette.buttonInk, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp).clip(RoundedCornerShape(16.dp)).background(palette.button).clickable { onEdit(null) }.padding(12.dp))
@@ -98,42 +124,59 @@ fun AutopayBody(ledger: Ledger, onBack: () -> Unit, onEdit: (String?) -> Unit) {
 fun AutopayEditRoute(id: String?, onBack: () -> Unit) {
     val vm: AutopayViewModel = hiltViewModel()
     val ledger by vm.ledger.collectAsState()
-    AutopayEditBody(ledger, id, onBack, { vm.save(it, onBack) }, { vm.delete(it, onBack) })
+    if (!ledger.ready) {
+        Text("Загрузка…", color = LocalPalette.current.ink)
+        return
+    }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    AutopayEditBody(ledger, id, onBack, {
+        if (!busy) {
+            busy = true
+            vm.save(it, onBack) { reason -> busy = false; error = reason }
+        }
+    }, { if (!busy) { busy = true; vm.delete(it, onBack) } }, error)
 }
 
 @Composable
 fun AutopayEditPreview() = AutopayEditBody(previewLedger(), null, {}, {}, {})
 
 @Composable
-fun AutopayEditBody(ledger: Ledger, id: String?, onBack: () -> Unit, onSave: (PlannedPayment) -> Unit, onDelete: (String) -> Unit) {
+fun AutopayEditBody(ledger: Ledger, id: String?, onBack: () -> Unit, onSave: (PlannedPayment) -> Unit, onDelete: (String) -> Unit, saveError: String = "") {
     val palette = LocalPalette.current
     val existing = ledger.planned.firstOrNull { it.id == id }
-    val categories = ledger.categories.filter { !it.archived && it.kind == CategoryKind.EXPENSE }
+    val kind = ledger.categories.firstOrNull { it.id == existing?.categoryId }?.kind ?: CategoryKind.EXPENSE
+    val categories = ledger.categories.filter { !it.archived && it.kind == kind }
+    var error by remember { mutableStateOf("") }
+    var autoPost by rememberSaveable { mutableStateOf(existing?.autoPost ?: false) }
     val accounts = ledger.accounts.filter { !it.archived }
-    var categoryId by remember { mutableStateOf(existing?.categoryId ?: categories.firstOrNull()?.id.orEmpty()) }
-    var comment by remember { mutableStateOf(existing?.comment ?: "") }
-    var amount by remember { mutableStateOf(existing?.let { (it.amountKopecks / 100).toString() } ?: "") }
-    var accountId by remember { mutableStateOf(existing?.accountId ?: accounts.firstOrNull()?.id.orEmpty()) }
-    var mode by remember { mutableIntStateOf(when (existing?.frequency) { Frequency.WEEKLY -> 1; Frequency.QUARTERLY -> 2; Frequency.YEARLY -> 3; else -> 0 }) }
-    var day by remember { mutableStateOf(existing?.start?.dayOfMonth?.toString() ?: "10") }
-    var weekDay by remember { mutableStateOf(existing?.start?.dayOfWeek ?: LocalDate.now().dayOfWeek) }
+    var categoryId by rememberSaveable { mutableStateOf(existing?.categoryId ?: categories.firstOrNull()?.id.orEmpty()) }
+    var comment by rememberSaveable { mutableStateOf(existing?.comment ?: "") }
+    var amount by rememberSaveable { mutableStateOf(existing?.let { editableAmount(it.amountKopecks) } ?: "") }
+    var accountId by rememberSaveable { mutableStateOf(existing?.accountId ?: accounts.firstOrNull()?.id.orEmpty()) }
+    var mode by rememberSaveable { mutableIntStateOf(when (existing?.frequency) { Frequency.WEEKLY -> 1; Frequency.QUARTERLY -> 2; Frequency.YEARLY -> 3; else -> 0 }) }
+    var day by rememberSaveable { mutableStateOf(existing?.start?.dayOfMonth?.toString() ?: "10") }
+    var weekDay by rememberSaveable { mutableStateOf(existing?.start?.dayOfWeek ?: LocalDate.now().dayOfWeek) }
     Column(Modifier.fillMaxSize().background(palette.page).verticalScroll(rememberScrollState()).imePadding().padding(16.dp)) {
         Text("‹ Автоплатёж", color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable(onClick = onBack))
-        Text("Статья: ${categories.firstOrNull { it.id == categoryId }?.name ?: "—"}", color = palette.ink, modifier = Modifier.padding(top = 8.dp).clickable {
-            if (categories.isNotEmpty()) categoryId = categories[(categories.indexOfFirst { it.id == categoryId } + 1).mod(categories.size)].id
-        })
+        PaymentChoice("Статья", categoryId, categories.map { category ->
+            val group = ledger.categoryGroups.firstOrNull { !it.archived && it.id == category.groupId }
+            category.id to listOfNotNull(group?.name, category.name).joinToString(" / ")
+        }) { categoryId = it }
         OutlinedTextField(comment, { comment = it }, label = { Text("Комментарий") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-        OutlinedTextField(amount, { amount = it.filter { ch -> ch.isDigit() } }, label = { Text("Сумма, ₽") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-        Text("Счёт: ${accounts.firstOrNull { it.id == accountId }?.name ?: "—"}", color = palette.ink, modifier = Modifier.padding(vertical = 8.dp).clickable {
-            if (accounts.isNotEmpty()) accountId = accounts[(accounts.indexOfFirst { it.id == accountId } + 1).mod(accounts.size)].id
-        })
+        OutlinedTextField(amount, { amount = it }, label = { Text("Сумма, ₽") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        PaymentChoice("Счёт", accountId, accounts.map { it.id to it.name }) { accountId = it }
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Checkbox(checked = autoPost, onCheckedChange = { autoPost = it })
+            Text("Проводить автоматически", color = palette.ink)
+        }
         listOf("Каждый месяц, число N", "Каждую неделю, день недели", "Раз в квартал", "Раз в год").forEachIndexed { index, label ->
             Text(label, color = if (mode == index) palette.buttonInk else palette.ink, modifier = Modifier.padding(top = 4.dp).clip(RoundedCornerShape(12.dp)).background(if (mode == index) palette.button else palette.card).clickable { mode = index }.padding(8.dp))
         }
         if (mode == 0) OutlinedTextField(day, { day = it.filter { ch -> ch.isDigit() } }, label = { Text("Число") }, singleLine = true)
         if (mode == 1) {
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                DayOfWeek.entries.forEach { dow ->
+                DayOfWeek.values().forEach { dow ->
                     Text(
                         dayNames[dow.value - 1],
                         color = if (weekDay == dow) palette.buttonInk else palette.ink,
@@ -144,14 +187,43 @@ fun AutopayEditBody(ledger: Ledger, id: String?, onBack: () -> Unit, onSave: (Pl
                 }
             }
         }
+        if (error.isNotEmpty() || saveError.isNotEmpty()) Text(error.ifBlank { saveError }, color = palette.negative)
         Text("Сохранить", color = palette.buttonInk, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp).clip(RoundedCornerShape(16.dp)).background(palette.button).clickable {
-            val number = day.toIntOrNull()?.coerceIn(1, 28) ?: 1
-            val start = when (mode) {
-                1 -> LocalDate.now().with(weekDay)
-                else -> LocalDate.now().withDayOfMonth(number.coerceAtMost(LocalDate.now().lengthOfMonth()))
+            val value = positiveAmountOrNull(amount)
+            val number = day.toIntOrNull()
+            val frequency = when (mode) {
+                1 -> Frequency.WEEKLY
+                2 -> Frequency.QUARTERLY
+                3 -> Frequency.YEARLY
+                else -> Frequency.MONTHLY
             }
-            val frequency = when (mode) { 1 -> Frequency.WEEKLY; 2 -> Frequency.QUARTERLY; 3 -> Frequency.YEARLY; else -> Frequency.MONTHLY }
-            onSave(PlannedPayment(existing?.id ?: "", categoryId, (amount.toLongOrNull() ?: 0L) * 100, frequency, accountId, start, existing?.end, comment, true, true, existing?.memberId))
+            if (categories.none { it.id == categoryId } || accounts.none { it.id == accountId }) {
+                error = "Выберите действующие статью и счёт"
+            } else if (value == null) {
+                error = "Введите сумму больше нуля с точностью до копеек"
+            } else if (mode == 0 && (number == null || number !in 1..31)) {
+                error = "Введите число от 1 до 31"
+            } else {
+                val today = LocalDate.now()
+                val unchanged = existing != null && existing.frequency == frequency &&
+                    when (frequency) {
+                        Frequency.WEEKLY -> existing.start.dayOfWeek == weekDay
+                        Frequency.MONTHLY -> existing.start.dayOfMonth == number
+                        else -> true
+                    }
+                val start = if (existing != null && unchanged) existing.start else when (frequency) {
+                    Frequency.WEEKLY -> today.with(java.time.temporal.TemporalAdjusters.nextOrSame(weekDay))
+                    Frequency.MONTHLY -> {
+                        var month = java.time.YearMonth.from(today)
+                        val target = requireNotNull(number)
+                        while (month.lengthOfMonth() < target || month.atDay(target) < today) month = month.plusMonths(1)
+                        month.atDay(target)
+                    }
+                    else -> today
+                }
+                onSave(PlannedPayment(existing?.id ?: "", categoryId, value, frequency, accountId,
+                    start, existing?.end, comment, autoPost, existing?.mandatory ?: true, existing?.memberId))
+            }
         }.padding(12.dp))
         if (existing != null) Text("Удалить", color = palette.negative, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp).clickable { onDelete(existing.id) })
     }
@@ -162,4 +234,40 @@ private fun scheduleText(payment: PlannedPayment) = when (payment.frequency) {
     Frequency.MONTHLY -> "каждый месяц, ${payment.start.dayOfMonth} числа"
     Frequency.QUARTERLY -> "раз в квартал"
     Frequency.YEARLY -> "раз в год"
+}
+
+@Composable
+private fun PaymentChoice(label: String, current: String, options: List<Pair<String, String>>, select: (String) -> Unit) {
+    val palette = LocalPalette.current
+    var open by rememberSaveable { mutableStateOf(false) }
+    val name = options.firstOrNull { it.first == current }?.second
+    Text("$label: ${name ?: "Выберите замену"}  ▾", color = palette.ink,
+        modifier = Modifier.fillMaxWidth().clickable { open = true }.padding(vertical = 14.dp))
+    if (!open) return
+    var query by rememberSaveable { mutableStateOf("") }
+    var selected by rememberSaveable { mutableStateOf(current) }
+    val filtered = options.filter { it.second.contains(query.trim(), ignoreCase = true) }
+    AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text(label) },
+        text = {
+            Column {
+                OutlinedTextField(query, { query = it }, singleLine = true, label = { Text("Поиск") })
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                    if (filtered.isEmpty()) Text("Нет доступных вариантов", modifier = Modifier.padding(12.dp))
+                    filtered.forEach { (id, title) ->
+                        Text(if (id == selected) "✓  $title" else title,
+                            modifier = Modifier.fillMaxWidth().clickable { selected = id }.padding(vertical = 14.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = filtered.any { it.first == selected }, onClick = {
+                select(selected)
+                open = false
+            }) { Text("Выбрать") }
+        },
+        dismissButton = { TextButton(onClick = { open = false }) { Text("Отмена") } },
+    )
 }

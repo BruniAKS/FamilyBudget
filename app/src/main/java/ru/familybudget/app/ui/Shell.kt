@@ -52,6 +52,12 @@ import androidx.navigation.navArgument
 import kotlinx.coroutines.launch
 import ru.familybudget.app.ui.theme.LocalPalette
 
+// Ignore repeated callbacks during the exit animation. Never remove the home destination.
+private fun NavHostController.closeChild(): Boolean {
+    if (previousBackStackEntry == null) return false
+    return popBackStack()
+}
+
 object Routes {
     const val HOME = "home"
     const val LIMITS = "limits"
@@ -127,7 +133,7 @@ fun BudgetRoot(openOccurrence: String?) {
             }
             composable(Routes.SETTINGS) {
                 AccountingParamsRoute(
-                    onBack = { nav.popBackStack() },
+                    onBack = { nav.closeChild() },
                     onAccounts = { nav.navigate(Routes.ACCOUNTS) },
                     onExpenseCategories = { nav.navigate("categories?kind=EXPENSE") },
                     onIncomeCategories = { nav.navigate("categories?kind=INCOME") },
@@ -143,33 +149,33 @@ fun BudgetRoot(openOccurrence: String?) {
                 val id = entry.arguments?.getString("opId")?.takeIf { it.isNotBlank() }
                 EntryRoute(
                     id,
-                    onClose = { if (!nav.popBackStack()) nav.navigate(Routes.HOME) },
+                    onClose = { if (nav.currentBackStackEntry === entry) nav.closeChild() },
                     onHistory = { nav.navigate(Routes.OPS) },
                     onOpen = { nav.navigate("entry?opId=$it") },
                 )
             }
-            composable(Routes.OPS) { OperationsRoute({ nav.popBackStack() }) { nav.navigate("edit_op/$it") } }
-            composable(Routes.PLANNED) { PlannedRoute({ nav.popBackStack() }) { nav.navigate("planned/edit?id=${it ?: ""}") } }
+            composable(Routes.OPS) { OperationsRoute({ nav.closeChild() }) { nav.navigate("edit_op/$it") } }
+            composable(Routes.PLANNED) { PlannedRoute({ nav.closeChild() }) { nav.navigate("planned/edit?id=${it ?: ""}") } }
             composable(
                 Routes.PLANNED_EDIT,
                 arguments = listOf(navArgument("id") { type = NavType.StringType; nullable = true; defaultValue = null }),
             ) { entry ->
                 val id = entry.arguments?.getString("id")?.takeIf { it.isNotBlank() }
-                PlannedEditRoute(id) { nav.popBackStack() }
+                PlannedEditRoute(id) { nav.closeChild() }
             }
             composable(Routes.CONFIRM, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
-                ConfirmRoute(entry.arguments?.getString("id").orEmpty()) { nav.popBackStack() }
+                ConfirmRoute(entry.arguments?.getString("id").orEmpty()) { nav.closeChild() }
             }
-            composable(Routes.IMPORT) { ImportRoute({ nav.popBackStack() }, message) }
-            composable(Routes.REVIEW) { ReviewRoute { nav.popBackStack() } }
-            composable(Routes.ACCOUNTS) { AccountsRoute { nav.popBackStack() } }
+            composable(Routes.IMPORT) { ImportRoute({ nav.closeChild() }, message) }
+            composable(Routes.REVIEW) { ReviewRoute { nav.closeChild() } }
+            composable(Routes.ACCOUNTS) { AccountsRoute { nav.closeChild() } }
             composable(
                 Routes.CATEGORIES,
                 arguments = listOf(navArgument("kind") { type = NavType.StringType; defaultValue = "EXPENSE" }),
             ) { entry ->
                 val kind = runCatching { ru.familybudget.core.model.CategoryKind.valueOf(entry.arguments?.getString("kind").orEmpty()) }
                     .getOrDefault(ru.familybudget.core.model.CategoryKind.EXPENSE)
-                CategoriesManagerRoute(kind) { nav.popBackStack() }
+                CategoriesManagerRoute(kind) { if (nav.currentBackStackEntry === entry) nav.closeChild() }
             }
             composable(
                 Routes.REPORTS_HUB,
@@ -177,39 +183,39 @@ fun BudgetRoot(openOccurrence: String?) {
             ) { entry ->
                 val kind = runCatching { ru.familybudget.core.model.OperationType.valueOf(entry.arguments?.getString("kind").orEmpty()) }
                     .getOrDefault(ru.familybudget.core.model.OperationType.EXPENSE)
-                ReportsHubRoute(kind) { nav.popBackStack() }
+                ReportsHubRoute(kind) { nav.closeChild() }
             }
-            composable(Routes.APP_SETTINGS) { NewSettingsRoute { nav.popBackStack() } }
-            composable(Routes.STYLE) { StyleRoute { nav.popBackStack() } }
+            composable(Routes.APP_SETTINGS) { NewSettingsRoute { nav.closeChild() } }
+            composable(Routes.STYLE) { StyleRoute { nav.closeChild() } }
             composable(
                 Routes.EDIT_OP,
                 arguments = listOf(navArgument("opId") { type = NavType.StringType }),
             ) { entry ->
                 EditOperationRoute(
                     opId = entry.arguments?.getString("opId").orEmpty(),
-                    onClose = { nav.popBackStack() },
+                    onClose = { if (nav.currentBackStackEntry === entry) nav.closeChild() },
                     onMessage = message,
                 )
             }
-            composable(Routes.BACKUPS) { BackupsRoute({ nav.popBackStack() }, message) }
-            composable(Routes.AUTOPAY) { AutopayRoute({ nav.popBackStack() }) { nav.navigate("autopay/edit?id=${it ?: ""}") } }
+            composable(Routes.BACKUPS) { BackupsRoute({ nav.closeChild() }, message) }
+            composable(Routes.AUTOPAY) { AutopayRoute({ nav.closeChild() }, { nav.navigate("autopay/edit?id=${it ?: ""}") }, { nav.navigate("confirm/$it") }) }
             composable(
                 Routes.AUTOPAY_EDIT,
                 arguments = listOf(navArgument("id") { type = NavType.StringType; nullable = true; defaultValue = null }),
             ) { entry ->
-                AutopayEditRoute(entry.arguments?.getString("id")?.takeIf { it.isNotBlank() }) { nav.popBackStack() }
+                AutopayEditRoute(entry.arguments?.getString("id")?.takeIf { it.isNotBlank() }) { if (nav.currentBackStackEntry === entry) nav.closeChild() }
             }
             composable(
                 Routes.CHARTS,
                 arguments = listOf(navArgument("mode") { type = NavType.IntType; defaultValue = 0 }),
             ) { entry ->
-                ChartsRoute(entry.arguments?.getInt("mode") ?: 0) { nav.popBackStack() }
+                ChartsRoute(entry.arguments?.getInt("mode") ?: 0) { nav.closeChild() }
             }
             composable(
                 Routes.CREDIT_EDIT,
                 arguments = listOf(navArgument("id") { type = NavType.StringType; nullable = true; defaultValue = null }),
             ) { entry ->
-                CreditEditRoute(entry.arguments?.getString("id")?.takeIf { it.isNotBlank() }) { nav.popBackStack() }
+                CreditEditRoute(entry.arguments?.getString("id")?.takeIf { it.isNotBlank() }) { nav.closeChild() }
             }
         }
     }

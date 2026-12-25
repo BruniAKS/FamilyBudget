@@ -1,5 +1,7 @@
 package ru.familybudget.app.ui
 
+import ru.familybudget.core.money.editableAmount
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -116,6 +118,7 @@ fun EditOperationRoute(opId: String, onClose: () -> Unit, onMessage: (String) ->
     var time by remember(opId) { mutableStateOf<LocalTime?>(null) }
     var comment by remember(opId) { mutableStateOf<String?>(null) }
     var dialog by remember { mutableStateOf("") }
+    var submitting by remember(opId) { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -127,10 +130,11 @@ fun EditOperationRoute(opId: String, onClose: () -> Unit, onMessage: (String) ->
     }
 
     LaunchedEffect(ledger.ready, op == null) {
-        if (ledger.ready && op == null) onClose()
+        if (ledger.ready && op == null && !submitting) onClose()
     }
     if (op == null) {
-        Box(Modifier.fillMaxSize().background(palette.page))
+        Text(if (ledger.ready) "Операция недоступна" else "Загрузка операции…",
+            color = palette.ink, modifier = Modifier.padding(24.dp))
         return
     }
 
@@ -149,9 +153,11 @@ fun EditOperationRoute(opId: String, onClose: () -> Unit, onMessage: (String) ->
     Column(Modifier.fillMaxSize().background(palette.page).statusBarsPadding()) {
         EditModalHeader(
             title = "Редактирование",
-            canSave = curAmount > 0L,
+            canSave = !submitting && curAmount > 0L,
             onCancel = onClose,
             onSave = {
+                if (submitting) return@EditModalHeader
+                submitting = true
                 vm.save(op, curAmount, curCategoryId, curAccountId, curDate, curTime, curComment) {
                     onMessage("Сохранено")
                     onClose()
@@ -243,7 +249,7 @@ fun EditOperationRoute(opId: String, onClose: () -> Unit, onMessage: (String) ->
             )
         }
         "amount" -> {
-            var text by remember { mutableStateOf(kopecksText(curAmount)) }
+            var text by remember { mutableStateOf(editableAmount(curAmount)) }
             AlertDialog(
                 onDismissRequest = { dialog = "" },
                 title = { Text("Сумма") },
@@ -320,6 +326,7 @@ fun EditOperationRoute(opId: String, onClose: () -> Unit, onMessage: (String) ->
             confirmButton = {
                 TextButton(onClick = {
                     dialog = ""
+                    submitting = true
                     vm.delete(opId) {
                         onMessage("Удалено")
                         onClose()
@@ -329,12 +336,6 @@ fun EditOperationRoute(opId: String, onClose: () -> Unit, onMessage: (String) ->
             dismissButton = { TextButton(onClick = { dialog = "" }) { Text("Отмена") } },
         )
     }
-}
-
-private fun kopecksText(k: Long): String {
-    val whole = k / 100
-    val frac = k % 100
-    return if (frac == 0L) whole.toString() else "$whole,${"%02d".format(frac)}"
 }
 
 @Composable

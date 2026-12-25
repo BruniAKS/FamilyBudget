@@ -91,8 +91,10 @@ class Session @Inject constructor(dao: BudgetDao) {
                 operations = base.operations.map { it.toDomain() },
                 limits = money.limits.map { it.toDomain() },
                 snapshots = snapshotsOf(money.snapshots, money.lines),
-                planned = money.planned.map { it.toDomain() },
-                occurrences = money.occurrences.map { it.toDomain() },
+                planned = money.planned.mapNotNull { it.validSchedule() },
+                occurrences = money.occurrences.mapNotNull {
+                    try { it.toDomain() } catch (_: java.time.format.DateTimeParseException) { null }
+                },
                 rules = rules.map { it.toDomain() },
                 excluded = excluded.map { it.toDomain() },
             )

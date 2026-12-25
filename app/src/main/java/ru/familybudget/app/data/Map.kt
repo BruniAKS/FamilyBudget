@@ -144,3 +144,36 @@ fun snapshotsOf(headers: List<SnapshotEntity>, lines: List<SnapshotLineEntity>):
         )
     }
 }
+
+// Reject malformed schedules for execution, without deleting their stored data.
+internal fun PlannedEntity.validSchedule(): PlannedPayment? {
+    if (deleted || Frequency.entries.none { it.name.equals(frequency, true) }) return null
+    return try {
+        toDomain().takeUnless { it.end?.isBefore(it.start) == true }
+    } catch (_: java.time.format.DateTimeParseException) {
+        null
+    }
+}
+
+internal fun OccurrenceEntity.canPost(plan: PlannedEntity, siblings: List<OccurrenceEntity>): Boolean {
+    if (plannedPaymentId != plan.id || operationId != null ||
+        !status.equals(OccurrenceStatus.PENDING.name, true)) return false
+    val schedule = plan.validSchedule() ?: return false
+    val date = try { LocalDate.parse(due) } catch (_: java.time.format.DateTimeParseException) { return false }
+    if (date < schedule.start || schedule.end?.isBefore(date) == true) return false
+    val months = java.time.temporal.ChronoUnit.MONTHS.between(
+        schedule.start.withDayOfMonth(1), date.withDayOfMonth(1),
+    )
+    val step = when (schedule.frequency) {
+        Frequency.WEEKLY -> java.time.temporal.ChronoUnit.WEEKS.between(schedule.start, date)
+        Frequency.MONTHLY -> months
+        Frequency.QUARTERLY -> months / 3
+        Frequency.YEARLY -> months / 12
+    }
+    if (step > Int.MAX_VALUE || ru.familybudget.core.recurrence.Recurrence.advance(
+            schedule.start, schedule.frequency, step.toInt()) != date) return false
+    return siblings.none { other ->
+        other.id != id && other.plannedPaymentId == plan.id && other.due == due &&
+            (other.operationId != null || !other.status.equals(OccurrenceStatus.PENDING.name, true))
+    }
+}

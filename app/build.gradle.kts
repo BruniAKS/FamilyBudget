@@ -14,7 +14,8 @@ if (file("google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
 }
 
-val signingPropertiesFile = file("signing/signing.properties")
+val signingDir = file(providers.gradleProperty("familyBudgetSigningDir").orElse("signing").get())
+val signingPropertiesFile = signingDir.resolve("signing.properties")
 val isReleaseBuildRequested = gradle.startParameter.taskNames.any {
     it.contains("Release", ignoreCase = true) || it.contains("verifyReleaseCert", ignoreCase = true)
 }
@@ -22,7 +23,7 @@ val signingProperties = Properties().apply {
     if (signingPropertiesFile.isFile) {
         signingPropertiesFile.inputStream().use { load(it) }
     } else if (isReleaseBuildRequested) {
-        error("Missing $signingPropertiesFile. Release builds sign only with app/signing/familybudget.jks.")
+        error("Missing $signingPropertiesFile. Release requires the original signing key.")
     }
 }
 
@@ -37,7 +38,7 @@ android {
     signingConfigs {
         if (signingPropertiesFile.isFile) {
             create("release") {
-                storeFile = file("signing/${signingProperty("storeFile")}")
+                storeFile = signingDir.resolve(signingProperty("storeFile"))
                 storePassword = signingProperty("storePassword")
                 keyAlias = signingProperty("keyAlias")
                 keyPassword = signingProperty("keyPassword")
@@ -49,8 +50,8 @@ android {
         applicationId = "ru.familybudget.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.2.3"
+        versionCode = 16
+        versionName = "1.2.4"
         buildConfigField(
             "boolean",
             "FIREBASE_ENABLED",
@@ -135,7 +136,7 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
-val expectedReleaseCertFile = file("signing/cert-sha256.txt")
+val expectedReleaseCertFile = signingDir.resolve("cert-sha256.txt")
 val releaseSdkDirectory = android.sdkDirectory
 val releaseApk = layout.buildDirectory.file("outputs/apk/release/app-release.apk")
 
@@ -150,9 +151,9 @@ tasks.register("verifyReleaseCert") {
             ?.filter { it.isDirectory }
             ?.sortedBy { it.name }
             ?.lastOrNull()
-            ?.resolve("apksigner")
+            ?.resolve("lib/apksigner.jar")
             ?: throw GradleException("apksigner not found under $releaseSdkDirectory/build-tools")
-        val process = ProcessBuilder(apksigner.absolutePath, "verify", "--print-certs", apk.absolutePath)
+        val process = ProcessBuilder(File(System.getProperty("java.home"), "bin/java").absolutePath, "-jar", apksigner.absolutePath, "verify", "--print-certs", apk.absolutePath)
             .redirectErrorStream(true)
             .start()
         val output = process.inputStream.bufferedReader().readText()
@@ -169,7 +170,7 @@ tasks.register("verifyReleaseCert") {
         if (actual != expectedReleaseCertSha256) {
             throw GradleException(
                 "Release APK certificate SHA-256 is $actual, expected $expectedReleaseCertSha256. " +
-                    "Release builds must use app/signing/familybudget.jks.",
+                    "Release builds must use the original signing key.",
             )
         }
         logger.lifecycle("Release certificate SHA-256 matches $actual")

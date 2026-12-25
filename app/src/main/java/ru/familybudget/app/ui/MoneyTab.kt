@@ -1,5 +1,7 @@
 package ru.familybudget.app.ui
 
+import ru.familybudget.core.money.editableAmount
+
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -129,12 +131,6 @@ class MoneyTabViewModel @Inject constructor(
     fun dropPhoto(id: String) = viewModelScope.launch { repository.deleteAttachment(id) }
 }
 
-private fun kopecksToExpr(k: Long): String {
-    val whole = k / 100
-    val frac = k % 100
-    return if (frac == 0L) whole.toString() else "$whole,${"%02d".format(frac)}"
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MoneyTabRoute(
@@ -157,9 +153,9 @@ fun MoneyTabRoute(
     var dateFor by remember { mutableStateOf<String?>(null) }
     var search by remember { mutableStateOf(false) }
     var all by remember { mutableStateOf(false) }
-    LaunchedEffect(ledger.ready, preferred) {
-        if (active == null && ledger.ready) {
-            val visible = visibleAccounts(ledger)
+    val visible = visibleAccounts(ledger)
+    LaunchedEffect(ledger.ready, preferred, visible) {
+        if (ledger.ready && visible.none { it.id == active }) {
             active = preferred?.takeIf { id -> visible.any { it.id == id } }
                 ?: run {
                     val last = vm.settings.lastSpendAccount()
@@ -169,7 +165,15 @@ fun MoneyTabRoute(
         }
     }
     val pick: (String) -> Unit = pick@{ categoryId ->
-        val accountId = active ?: return@pick
+        val accountId = active?.takeIf { id -> visible.any { it.id == id } }
+        if (accountId == null) {
+            onMessage("Выберите доступный счёт в разделе «Счета»")
+            return@pick
+        }
+        if (ledger.categories.none { it.id == categoryId && !it.archived }) {
+            onMessage("Выберите доступную статью")
+            return@pick
+        }
         val amount = AmountExpr.evaluateKopecks(expression) ?: return@pick
         if (amount <= 0) return@pick
         if (kind == OperationType.INCOME && categoryId == Taxonomy.INVEST_WITHDRAW) {
@@ -188,7 +192,7 @@ fun MoneyTabRoute(
         onActive = { active = it },
         onKey = { key ->
             if (key == "=") {
-                AmountExpr.evaluateKopecks(expression)?.let { expression = kopecksToExpr(it) }
+                AmountExpr.evaluateKopecks(expression)?.let { expression = editableAmount(it) }
             } else {
                 expression = AmountExpr.push(expression, key)
             }
@@ -326,7 +330,10 @@ fun MoneyTabBody(
                 Text(" Отчёты", color = palette.buttonInk, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             }
         }
-        if (accounts.size <= 4) {
+        if (ledger.ready && accounts.isEmpty()) {
+            Text("Нет доступных счетов. Добавьте счёт или включите его показ в разделе «Счета».",
+                color = palette.ink, modifier = Modifier.padding(vertical = 12.dp))
+        } else if (accounts.size <= 4) {
             accounts.chunked(2).forEach { row ->
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { account -> AccountTile(account, ledger, activeId == account.id, Modifier.weight(1f)) { onActive(account.id) } }
@@ -367,7 +374,10 @@ fun MoneyTabBody(
         if (ready) {
             OutlinedTextField(comment, onComment, label = { Text("Комментарий") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true)
         }
-        val groupName: (Category) -> String? = { c -> c.groupId?.let { gid -> ledger.categoryGroups.firstOrNull { it.id == gid }?.name } }
+        val groupName: (Category) -> String? = { c -> c.groupId?.let { gid -> ledger.categoryGroups.firstOrNull { it.id == gid && !it.archived }?.name } }
+        if (ledger.ready && kindCategories.isEmpty()) {
+            Text("Нет активных статей. Откройте «Все статьи», чтобы добавить статью.", color = palette.ink)
+        }
         val tileCount = 2 + quick.size
         val rows = (0 until tileCount).toList().chunked(4)
         rows.forEach { row ->
