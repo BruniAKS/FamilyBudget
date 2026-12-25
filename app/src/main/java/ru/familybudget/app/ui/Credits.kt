@@ -2,6 +2,7 @@ package ru.familybudget.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -61,8 +62,16 @@ class CreditViewModel @Inject constructor(
         repository.deleteCredit(id)
         onDone()
     }
-    fun pay(creditId: String, amount: Long, principal: Long, accountId: String, date: LocalDate, comment: String) = viewModelScope.launch {
-        repository.saveCreditPayment(creditId, amount, principal, accountId, date, comment)
+    fun pay(credit: Credit, amount: Long, principal: Long, accountId: String, date: LocalDate,
+            comment: String, done: (String?) -> Unit) = viewModelScope.launch {
+        val result = try {
+            repository.saveCreditPayment(credit.id, amount, principal, accountId, date, comment)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        done(result)
     }
     fun penalty(creditId: String, accountId: String, amount: Long, date: LocalDate, comment: String) = viewModelScope.launch {
         repository.recordCreditPenalty(creditId, accountId, amount, date, comment)
@@ -78,7 +87,6 @@ fun CreditEditRoute(id: String?, initial: Long = 0, target: String? = null, onBa
         ledger, id, onBack,
         { credit, receive -> vm.save(credit, receive, onBack) },
         { vm.delete(it, onBack) },
-        vm::pay,
         { creditId, accountId, amount, date, comment -> vm.penalty(creditId, accountId, amount, date, comment) },
         initial, target,
     )
@@ -86,7 +94,7 @@ fun CreditEditRoute(id: String?, initial: Long = 0, target: String? = null, onBa
 
 @Composable
 fun CreditEditPreview() {
-    CreditEditBody(previewLedger(), null, {}, { _, _ -> }, {}, { _, _, _, _, _, _ -> })
+    CreditEditBody(previewLedger(), null, {}, { _, _ -> }, {})
 }
 
 @Composable
@@ -96,7 +104,6 @@ fun CreditEditBody(
     onBack: () -> Unit,
     onSave: (Credit, Boolean) -> Unit,
     onDelete: (String) -> Unit,
-    onPay: (String, Long, Long, String, LocalDate, String) -> Unit,
     onPenalty: (String, String, Long, LocalDate, String) -> Unit = { _, _, _, _, _ -> },
     initial: Long = 0, target: String? = null,
 ) {
@@ -146,7 +153,10 @@ fun CreditEditBody(
             receive,
         )
     }
-    Column(Modifier.fillMaxSize().background(palette.page)) {
+    var paying by remember { mutableStateOf(false) }
+    if (paying && existing != null) CreditPaymentDialog(ledger, listOf(existing), existing.paymentKopecks,
+        existing.accountId, "", { paying = false }, {})
+    Column(Modifier.fillMaxSize().background(palette.page).imePadding()) {
         EditModalHeader(
             title = if (existing == null) "Новый кредит" else "Кредит",
             canSave = valid,
@@ -154,6 +164,10 @@ fun CreditEditBody(
             onSave = doSaveCredit,
         )
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
+        if (existing != null && !existing.closed && outstanding > 0) {
+            Text("Остаток долга · " + Kopecks(outstanding).formatRub(), color = palette.ink, fontWeight = FontWeight.Bold)
+            PrimaryButton("Внести платёж") { paying = true }
+        }
         OutlinedTextField(name, { name = it }, label = { Text("Название") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Text("Счёт зачисления: ${accounts.firstOrNull { it.id == accountId }?.name ?: "—"}", color = palette.ink, modifier = Modifier.padding(top = 8.dp).clickable {
             if (accounts.isNotEmpty()) accountId = accounts[(accounts.indexOfFirst { it.id == accountId } + 1).mod(accounts.size)].id
@@ -198,7 +212,7 @@ fun CreditEditBody(
                 text = { Text("Зачисление, платежи и пени будут отменены. Остатки изменятся.") },
                 confirmButton = { TextButton(onClick = { deleting = false; onDelete(existing.id) }) { Text("Удалить") } },
                 dismissButton = { TextButton(onClick = { deleting = false }) { Text("Назад") } })
-            PaymentSection(existing, ledger, accounts.map { it.id to it.name }, onPay)
+            PaymentSection(existing, ledger)
         }
     }
         }
@@ -262,33 +276,79 @@ private fun PenaltyDialog(
 }
 
 @Composable
-private fun PaymentSection(credit: Credit, ledger: Ledger, accounts: List<Pair<String, String>>, onPay: (String, Long, Long, String, LocalDate, String) -> Unit) {
+internal fun CreditPaymentDialog(
+    ledger: Ledger, choices: List<Credit>, initial: Long, source: String, note: String,
+    dismiss: () -> Unit, onSaved: (String) -> Unit,
+) {
+    val vm: CreditViewModel = hiltViewModel()
     val palette = LocalPalette.current
-    var amount by remember { mutableStateOf(editableAmount(credit.paymentKopecks)) }
-    var accountId by remember { mutableStateOf(credit.accountId) }
-    val value = (exactAmount(amount) ?: 0L)
-    val split = Credits.split(Credits.outstanding(credit, ledger.operations), credit.annualRateBp, value)
-    var principal by remember(split) { mutableStateOf(editableAmount(split.first)) }
+    val accounts = ledger.accounts.filter { !it.archived && it.capitalBucket == ru.familybudget.core.model.CapitalBucket.CASH }
+    var selected by remember { mutableStateOf(choices.singleOrNull()?.id) }
+    val credit = choices.find { it.id == selected }
+    val debt = credit?.let { Credits.outstanding(it, ledger.operations) } ?: 0L
+    var amount by remember { mutableStateOf(editableAmount(initial)) }
+    val value = positiveAmountOrNull(amount) ?: 0L
+    var accountId by remember { mutableStateOf(source) }
+    var day by remember { mutableStateOf(LocalDate.now().toString()) }
+    val date = runCatching { LocalDate.parse(day) }.getOrNull()
+    var principal by remember(value, selected) {
+        mutableStateOf(editableAmount(Credits.split(debt, credit?.annualRateBp ?: 0, value).first))
+    }
     val body = exactAmount(principal)
-    val debt = Credits.outstanding(credit, ledger.operations)
-    var paidOn by remember { mutableStateOf(LocalDate.now().toString()) }
-    val paymentDate = runCatching { LocalDate.parse(paidOn) }.getOrNull()
-    Column(Modifier.padding(top = 16.dp)) {
-        OutlinedTextField(paidOn, { paidOn = it }, label = { Text("Дата платежа · ГГГГ-ММ-ДД") })
-        Text("Внести платёж", color = palette.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        OutlinedTextField(amount, { amount = it }, label = { Text("Сумма, ₽") }, singleLine = true)
-        OutlinedTextField(principal, { principal = it }, label = { Text("В том числе основной долг, ₽") }, singleLine = true)
-        Text("проценты ${Kopecks((value - (exactAmount(principal) ?: 0L)).coerceAtLeast(0)).formatRub()}", color = palette.muted, fontSize = 12.sp)
-        Text("Счёт: ${accounts.firstOrNull { it.first == accountId }?.second ?: "—"}", modifier = Modifier.clickable {
-            if (accounts.isNotEmpty()) accountId = accounts[(accounts.indexOfFirst { it.first == accountId } + 1).mod(accounts.size)].first
-        }.padding(vertical = 6.dp), color = palette.ink)
-        Text("Сохранить платёж", color = palette.buttonInk, fontWeight = FontWeight.Bold, modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(palette.button).clickable(enabled = value > 0 && body != null && body in 0..minOf(value, debt) &&
-            accounts.any { it.first == accountId } && paymentDate != null && paymentDate in credit.startDate..LocalDate.now() && !credit.closed) {
-            if (amount.isNotBlank()) {
-                amount = ""
-                onPay(credit.id, value, body!!, accountId, paymentDate!!, credit.name)
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf(false) }
+    var receipt by remember { mutableStateOf<String?>(null) }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    receipt?.let { message ->
+        AlertDialog(onDismissRequest = dismiss, title = { Text("Платёж проведён") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = dismiss) { Text("Готово") } })
+        return
+    }
+    val valid = credit != null && !credit.closed && date != null && date in credit.startDate..LocalDate.now() &&
+        value > 0 && body != null && body in 0..minOf(value, debt) && accounts.any { it.id == accountId }
+    FullScreenEditDialog("Платёж по кредиту", valid && !busy, { if (!busy) dismiss() }, save@{
+        if (busy || !valid || credit == null || date == null || body == null) return@save
+        busy = true
+        focus.clearFocus()
+        vm.pay(credit, value, body, accountId, date, note.ifBlank { credit.name }) { id ->
+            busy = false
+            error = id == null
+            if (id != null) {
+                receipt = credit.name + "\nСписано · " + Kopecks(value).formatRub() +
+                    "\nОсновной долг · " + Kopecks(body).formatRub() +
+                    "\nПроценты · " + Kopecks(value - body).formatRub() +
+                    "\nОсталось погасить · " + Kopecks(debt - body).formatRub()
+                onSaved(id)
             }
-        }.padding(horizontal = 12.dp, vertical = 8.dp))
+        }
+    }) {
+        if (error) Text("Не удалось сохранить платёж. Проверьте сумму и счёт.", color = palette.negative)
+        if (busy) Text("Сохраняем платёж…", color = palette.ink)
+        choices.forEach { c ->
+            TextButton(onClick = { selected = c.id }) {
+                Text((if (c.id == selected) "✓ " else "") + c.name + " · " + Kopecks(Credits.outstanding(c, ledger.operations)).formatRub())
+            }
+        }
+        OutlinedTextField(amount, { amount = it }, label = { Text("Платёж, ₽") }, singleLine = true)
+        OutlinedTextField(principal, { principal = it }, label = { Text("Из него основной долг, ₽") }, singleLine = true)
+        if (body != null && body in 0..minOf(value, debt)) {
+            Text("Проценты · " + Kopecks(value - body).formatRub(), color = palette.ink)
+            Text("Долг после оплаты · " + Kopecks(debt - body).formatRub(), color = palette.ink)
+        } else Text("Проверьте сумму основного долга", color = palette.negative)
+        OutlinedTextField(day, { day = it }, label = { Text("Дата · ГГГГ-ММ-ДД") }, singleLine = true)
+        Text("Счёт списания", color = palette.muted)
+        accounts.forEach { a ->
+            TextButton(onClick = { accountId = a.id }) { Text((if (a.id == accountId) "✓ " else "") + a.name) }
+        }
+    }
+}
+
+@Composable
+private fun PaymentSection(credit: Credit, ledger: Ledger) {
+    val palette = LocalPalette.current
+    val debt = Credits.outstanding(credit, ledger.operations)
+    Column(Modifier.padding(top = 16.dp)) {
         var expanded by remember { mutableStateOf(false) }
         TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Свернуть график" else "График · прогноз по ставке") }
         var rest = debt

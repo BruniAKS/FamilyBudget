@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -419,16 +420,12 @@ fun FullScreenEditDialog(
     val palette = LocalPalette.current
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(palette.page)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding(),
-        ) {
+        Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding(),
+            contentAlignment = Alignment.Center) {
+          Column(Modifier.widthIn(max = 580.dp).fillMaxWidth()
+              .background(palette.page, RoundedCornerShape(22.dp))) {
             EditModalHeader(
                 title = title,
                 canSave = canSave,
@@ -438,12 +435,13 @@ fun FullScreenEditDialog(
             )
             Column(
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(1f, fill = false)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(16.dp),
                 content = content,
             )
+          }
         }
     }
 }

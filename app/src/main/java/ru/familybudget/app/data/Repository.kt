@@ -837,10 +837,17 @@ class BudgetRepository @Inject constructor(
     }
 
     suspend fun saveCreditPayment(creditId: String, amount: Long, principalPart: Long, accountId: String, date: LocalDate, comment: String): String =
-        saveManual(
-            null, OperationType.EXPENSE, amount, null, Taxonomy.CREDIT_PAYMENT, accountId, null, null, date, comment,
-            java.time.LocalDateTime.of(date, java.time.LocalTime.now()), creditId, principalPart.coerceIn(0, amount),
-        )
+        db.withTransaction {
+            val credit = requireNotNull(dao.credit(creditId)?.takeUnless { it.deleted || it.closed }).toDomain()
+            val account = requireNotNull(dao.account(accountId))
+            require(!account.deleted && !account.archived && account.resolvedBucket() == ru.familybudget.core.model.CapitalBucket.CASH)
+            val remaining = ru.familybudget.core.credit.Credits.outstanding(credit, dao.operations().filter { it.creditId == creditId }.map { it.toDomain() })
+            require(date in credit.startDate..LocalDate.now() && amount > 0 && principalPart in 0..minOf(amount, remaining))
+            saveManual(
+                null, OperationType.EXPENSE, amount, null, Taxonomy.CREDIT_PAYMENT, accountId, null, null, date, comment,
+                java.time.LocalDateTime.of(date, java.time.LocalTime.now()), creditId, principalPart,
+            )
+        }
 
     suspend fun addAttachment(operationId: String, path: String): String {
         val hid = dao.meta()?.householdId ?: Ids.HOUSEHOLD

@@ -149,6 +149,8 @@ fun MoneyTabRoute(
     var expression by remember(kind) { mutableStateOf("") }
     var comment by remember(kind) { mutableStateOf("") }
     var saved by remember(kind) { mutableStateOf<String?>(null) }
+    var repayment by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    val loans = ledger.credits.filter { !it.closed && ru.familybudget.core.credit.Credits.outstanding(it, ledger.operations, LocalDate.now()) > 0 }
     var invest by remember { mutableStateOf(false) }
     var photoFor by remember { mutableStateOf<String?>(null) }
     var dateFor by remember { mutableStateOf<String?>(null) }
@@ -177,6 +179,10 @@ fun MoneyTabRoute(
         }
         val amount = AmountExpr.evaluateKopecks(expression) ?: return@pick
         if (amount <= 0) return@pick
+        if (kind == OperationType.EXPENSE && categoryId == Taxonomy.CREDIT_PAYMENT && loans.isNotEmpty()) {
+            repayment = amount to accountId
+            return@pick
+        }
         if (kind == OperationType.INCOME && categoryId == Taxonomy.CREDIT_INCOME) {
             onBorrow(amount, accountId)
             expression = ""
@@ -213,6 +219,13 @@ fun MoneyTabRoute(
         onAll = { all = true },
         onSearch = { search = true },
     )
+    repayment?.let { (amount, source) ->
+        CreditPaymentDialog(ledger, loans, amount, source, comment, { repayment = null }) {
+            saved = it
+            expression = ""
+            comment = ""
+        }
+    }
     if (invest) {
         val investments = ledger.accounts.filter { !it.archived && it.capitalBucket == ru.familybudget.core.model.CapitalBucket.RESERVE }
         var chosen by remember { mutableStateOf(investments.firstOrNull()?.id) }

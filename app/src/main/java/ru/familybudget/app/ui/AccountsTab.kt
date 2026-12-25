@@ -123,6 +123,7 @@ fun AccountsTabBody(
     var edit by remember { mutableStateOf<Account?>(null) }
     var transfer by remember { mutableStateOf(false) }
 
+    var undo by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().background(palette.page).verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("Счета", color = palette.ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
         Text(Kopecks(total).formatRub(), color = if (total < 0) Color(0xFFC62828) else palette.ink, fontSize = 32.sp, fontWeight = FontWeight.Bold)
@@ -171,7 +172,6 @@ fun AccountsTabBody(
             edit = Account("", "", CapitalGroup.ACCOUNTS, null, null, "RUB", 0, Ru.earliestDay(), null, false, capitalBucket = CapitalBucket.CASH)
         }.padding(14.dp))
         Text("Перевод между счетами", color = palette.ink, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(palette.card).clickable { transfer = true }.padding(14.dp))
-        var undo by remember { mutableStateOf<String?>(null) }
         undo?.let { id ->
             TextButton(onClick = { onToggle(id, true); undo = null }) { Text("Восстановить операцию") }
         }
@@ -204,6 +204,7 @@ fun AccountsTabBody(
     edit?.let { account ->
         AccountDialog(
             source = account,
+            onCancelPurchase = { id -> onToggle(id, false); undo = id; edit = null },
             ledger = ledger,
             onValue = { onValue(it); edit = null },
             onDismiss = { edit = null },
@@ -243,7 +244,7 @@ internal fun exactAmount(raw: String): Long? = if (raw.matches(Regex("-?[0-9]{1,
     runCatching { raw.replace(',', '.').toBigDecimal().movePointRight(2).longValueExact() }.getOrNull() else null
 
 @Composable
-private fun AccountDialog(ledger: Ledger, onValue: (ValuationDraft) -> Unit, source: Account, onDismiss: () -> Unit, onSave: (Account) -> Unit, onArchive: (() -> Unit)? = null) {
+internal fun AccountDialog(ledger: Ledger, onCancelPurchase: (String) -> Unit, onValue: (ValuationDraft) -> Unit, source: Account, onDismiss: () -> Unit, onSave: (Account) -> Unit, onArchive: (() -> Unit)? = null) {
     val palette = LocalPalette.current
     var name by remember { mutableStateOf(source.name) }
     var bank by remember { mutableStateOf(source.bank.orEmpty()) }
@@ -375,20 +376,31 @@ private fun AccountDialog(ledger: Ledger, onValue: (ValuationDraft) -> Unit, sou
         }
     }
     if (confirmDelete) {
+        val pair = ru.familybudget.core.balance.purchaseFor(source.id, ledger.operations)
+        val purchase = pair?.first
+        val charge = pair?.second
+        val payerName = ledger.accounts.find { it.id == charge?.accountId }?.name
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Удалить «${source.name}»?") },
-            text = { Text("Счёт будет скрыт в архив, а прежние операции и история сохранятся.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = false
-                    onArchive?.invoke()
-                    onDismiss()
-                }) { Text("Удалить") }
+            title = { Text(source.name) },
+            text = {
+                Column {
+                    if (charge != null && purchase != null) {
+                        Text("Отмена покупки уберёт исходную оценку и списание " +
+                            Kopecks(charge.amountKopecks).formatRub() + " со счёта «$payerName».")
+                        if (ledger.operations.any { it.accountId == source.id && it.id != purchase.id && it.shareBp() != null })
+                            Text("Отдельные переоценки сохранятся.")
+                        if (ledger.snapshots.any { charge.accountId in it.lines && it.date >= charge.date })
+                            Text("Зафиксированные остатки не изменятся.")
+                        TextButton(onClick = { confirmDelete = false; onCancelPurchase(purchase.id) }) {
+                            Text("Отменить покупку · " + Kopecks(charge.amountKopecks).formatRub())
+                        }
+                    }
+                    Text("Архив скрывает карточку. Деньги на счёт не возвращаются.")
+                }
             },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) { Text("Отмена") }
-            },
+            confirmButton = { TextButton(onClick = { confirmDelete = false; onArchive?.invoke() }) { Text("В архив") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Назад") } },
         )
     }
     if (pickIcon) {

@@ -56,6 +56,11 @@ class Stage2Test {
         val value = op(OperationType.CAPITAL, 2000000).copy(id = "v", accountId = "b",
             categoryId = valuationKey(10000), linkedOperationId = payment.id)
         val posted = listOf(payment, value)
+        val revised = value.copy(id = "new", linkedOperationId = null, amountKopecks = 300000000)
+        assertEquals(value to payment, purchaseFor("b", posted + revised))
+        assertNull(purchaseFor("a", posted))
+        assertNull(purchaseFor("b", listOf(payment.copy(linkedOperationId = null), value)))
+        assertNull(purchaseFor("b", listOf(revised)))
         val undone = posted.filterNot { it.id == value.id || it.id == value.linkedOperationId }
         for (events in listOf(posted, undone, undone + posted)) {
             assertEquals(200000000L, Balances.netWorth(d, accounts, emptyList(), events))

@@ -27,3 +27,14 @@ fun Operation.ownFlow(): Long = when {
     type == OperationType.EXPENSE -> -amountKopecks
     else -> 0L
 }
+
+/** Match the original purchase by both IDs. A later revaluation has no payment. */
+fun purchaseFor(assetId: String, operations: List<Operation>): Pair<Operation, Operation>? {
+    val valuation = operations.singleOrNull { it.accountId == assetId && it.shareBp() != null &&
+        it.status == OperationStatus.POSTED && it.linkedOperationId != null } ?: return null
+    val payment = operations.singleOrNull { it.id == valuation.linkedOperationId &&
+        it.linkedOperationId == valuation.id && it.status == OperationStatus.POSTED &&
+        it.type == OperationType.TRANSFER && it.toAccountId == null && it.direction == TransferDirection.OUT }
+        ?: return null
+    return valuation to payment
+}

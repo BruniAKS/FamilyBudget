@@ -655,11 +655,14 @@ private fun ReviewDialog(
 fun AccountsRoute(onBack: () -> Unit) {
     val vm: MoreViewModel = hiltViewModel()
     val ledger by vm.ledger.collectAsState()
+    val assets: AccountsTabViewModel = hiltViewModel()
     AccountsListBody(
         ledger = ledger,
         onBack = onBack,
         onSave = { vm.saveAccount(it) },
         onArchive = { vm.archiveAccount(it) },
+        onValue = { assets.valuation(it) },
+        onCancelPurchase = { assets.toggle(it, false) },
     )
 }
 
@@ -669,6 +672,8 @@ fun AccountsListBody(
     onBack: () -> Unit,
     onSave: (ru.familybudget.core.model.Account) -> Unit,
     onArchive: (String) -> Unit,
+    onValue: (ValuationDraft) -> Unit = {},
+    onCancelPurchase: (String) -> Unit = {},
 ) {
     val palette = LocalPalette.current
     var edit by remember { mutableStateOf<ru.familybudget.core.model.Account?>(null) }
@@ -694,7 +699,10 @@ fun AccountsListBody(
     }
     val target = if (creating) ru.familybudget.core.model.Account("", "", CapitalGroup.ACCOUNTS, null, null, "RUB", 0, Ru.earliestDay(), null, false) else edit
     if (target != null) {
-        MoreAccountDialog(
+        AccountDialog(
+            ledger = ledger,
+            onValue = { onValue(it); edit = null; creating = false },
+            onCancelPurchase = { onCancelPurchase(it); edit = null; creating = false },
             source = target,
             onDismiss = { edit = null; creating = false },
             onSave = {
@@ -766,87 +774,6 @@ private fun accountSubtitle(account: ru.familybudget.core.model.Account): String
         ).joinToString(" · ")
     }
     return if (account.showOnExpenses) "на экране Расходы" else "актив"
-}
-
-@Composable
-private fun MoreAccountDialog(
-    source: ru.familybudget.core.model.Account,
-    onDismiss: () -> Unit,
-    onSave: (ru.familybudget.core.model.Account) -> Unit,
-    onArchive: (() -> Unit)? = null,
-) {
-    val palette = LocalPalette.current
-    var name by remember { mutableStateOf(source.name) }
-    var bank by remember { mutableStateOf(source.bank.orEmpty()) }
-    var opening by remember { mutableStateOf(ru.familybudget.core.money.editableAmount(source.openingBalanceKopecks)) }
-    var archived by remember { mutableStateOf(source.archived) }
-    var bucket by remember { mutableStateOf(source.capitalBucket) }
-    var iconKey by remember { mutableStateOf(source.iconKey) }
-    var colorIdx by remember { mutableStateOf(source.colorIdx) }
-    var pickIcon by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf(false) }
-
-    FullScreenEditDialog(
-        title = if (source.id.isBlank()) "Новый счёт / актив" else "Счёт / актив",
-        canSave = name.isNotBlank() && exactAmount(opening) != null,
-        onDismiss = onDismiss,
-        onSave = {
-            val kopecks = exactAmount(opening) ?: source.openingBalanceKopecks
-            val group = when (bucket) {
-                CapitalBucket.MOVABLE, CapitalBucket.PROPERTY -> CapitalGroup.PROPERTY
-                CapitalBucket.RESERVE -> if (source.group == CapitalGroup.INVESTMENTS) CapitalGroup.INVESTMENTS else CapitalGroup.RESERVE
-                CapitalBucket.CASH -> if (source.group == CapitalGroup.CASH) CapitalGroup.CASH else CapitalGroup.ACCOUNTS
-            }
-            onSave(source.copy(name = name.trim().ifBlank { "Счёт" }, group = group, bank = bank.ifBlank { null }, openingBalanceKopecks = kopecks, archived = archived, iconKey = iconKey, colorIdx = colorIdx, isReserve = bucket != CapitalBucket.CASH, capitalBucket = bucket))
-        },
-        onDelete = if (source.id.isNotBlank() && onArchive != null) {
-            { confirmDelete = true }
-        } else {
-            null
-        },
-    ) {
-        OutlinedTextField(name, { name = it }, label = { Text("Название") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(10.dp))
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(palette.card).clickable { pickIcon = true }.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CategoryIconBadge(iconKey, colorIdx, size = 34.dp)
-            Text("Иконка и цвет", color = palette.ink, modifier = Modifier.padding(start = 10.dp))
-        }
-        Spacer(Modifier.height(10.dp))
-        OutlinedTextField(bank, { bank = it }, label = { Text("Банк") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(10.dp))
-        OutlinedTextField(opening, { opening = it }, label = { Text("Начальный остаток, ₽") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        CapitalBucketSelector(selected = bucket, onSelect = { bucket = it })
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-            Checkbox(archived, { archived = it })
-            Text("В архиве", color = palette.ink)
-        }
-    }
-    if (confirmDelete && onArchive != null) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("Удалить «${source.name}»?") },
-            text = { Text("Счёт будет скрыт в архив, а прежние операции и история сохранятся.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = false
-                    onArchive()
-                }) { Text("Удалить") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) { Text("Отмена") }
-            },
-        )
-    }
-    if (pickIcon) {
-        IconAndColorPickerDialog(iconKey, colorIdx, { pickIcon = false }) { k, c ->
-            iconKey = k
-            colorIdx = c
-            pickIcon = false
-        }
-    }
 }
 
 @Composable
