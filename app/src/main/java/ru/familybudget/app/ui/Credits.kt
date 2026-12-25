@@ -113,8 +113,32 @@ fun CreditEditBody(
     val rateBp = ((rate.replace(',', '.').toDoubleOrNull() ?: 0.0) * 100).toInt()
     val termValue = term.toIntOrNull() ?: 0
     val outstanding = existing?.let { Credits.outstanding(it, ledger.operations) } ?: principalValue
-    Column(Modifier.fillMaxSize().background(palette.page).verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Text("‹ Кредит", color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable(onClick = onBack))
+    val doSaveCredit = {
+        onSave(
+            Credit(
+                existing?.id ?: "",
+                name.ifBlank { "Кредит" },
+                accountId,
+                principalValue,
+                rateBp,
+                existing?.startDate ?: LocalDate.now(),
+                termValue,
+                (payment.toLongOrNull() ?: 0L) * 100,
+                (day.toIntOrNull() ?: 12).coerceIn(1, 28),
+                comment,
+                existing?.closed ?: false,
+            ),
+            receive,
+        )
+    }
+    Column(Modifier.fillMaxSize().background(palette.page)) {
+        EditModalHeader(
+            title = if (existing == null) "Новый кредит" else "Кредит",
+            canSave = name.isNotBlank() || principalValue > 0L,
+            onCancel = onBack,
+            onSave = doSaveCredit,
+        )
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
         OutlinedTextField(name, { name = it }, label = { Text("Название") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Text("Счёт зачисления: ${accounts.firstOrNull { it.id == accountId }?.name ?: "—"}", color = palette.ink, modifier = Modifier.padding(top = 8.dp).clickable {
             if (accounts.isNotEmpty()) accountId = accounts[(accounts.indexOfFirst { it.id == accountId } + 1).mod(accounts.size)].id
@@ -174,6 +198,7 @@ fun CreditEditBody(
             PaymentSection(existing, ledger, accounts.map { it.id to it.name }, onPay)
         }
     }
+        }
     if (penaltyOpen && existing != null) {
         PenaltyDialog(
             existing,

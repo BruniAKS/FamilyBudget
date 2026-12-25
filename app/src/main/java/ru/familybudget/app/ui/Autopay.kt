@@ -2,9 +2,12 @@ package ru.familybudget.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -40,6 +44,8 @@ import ru.familybudget.core.money.formatRub
 import java.time.DayOfWeek
 import java.time.LocalDate
 import javax.inject.Inject
+
+private val dayNames = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
 
 @HiltViewModel
 class AutopayViewModel @Inject constructor(
@@ -110,7 +116,8 @@ fun AutopayEditBody(ledger: Ledger, id: String?, onBack: () -> Unit, onSave: (Pl
     var accountId by remember { mutableStateOf(existing?.accountId ?: accounts.firstOrNull()?.id.orEmpty()) }
     var mode by remember { mutableIntStateOf(when (existing?.frequency) { Frequency.WEEKLY -> 1; Frequency.QUARTERLY -> 2; Frequency.YEARLY -> 3; else -> 0 }) }
     var day by remember { mutableStateOf(existing?.start?.dayOfMonth?.toString() ?: "10") }
-    Column(Modifier.fillMaxSize().background(palette.page).verticalScroll(rememberScrollState()).padding(16.dp)) {
+    var weekDay by remember { mutableStateOf(existing?.start?.dayOfWeek ?: LocalDate.now().dayOfWeek) }
+    Column(Modifier.fillMaxSize().background(palette.page).verticalScroll(rememberScrollState()).imePadding().padding(16.dp)) {
         Text("‹ Автоплатёж", color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable(onClick = onBack))
         Text("Статья: ${categories.firstOrNull { it.id == categoryId }?.name ?: "—"}", color = palette.ink, modifier = Modifier.padding(top = 8.dp).clickable {
             if (categories.isNotEmpty()) categoryId = categories[(categories.indexOfFirst { it.id == categoryId } + 1).mod(categories.size)].id
@@ -124,10 +131,23 @@ fun AutopayEditBody(ledger: Ledger, id: String?, onBack: () -> Unit, onSave: (Pl
             Text(label, color = if (mode == index) palette.buttonInk else palette.ink, modifier = Modifier.padding(top = 4.dp).clip(RoundedCornerShape(12.dp)).background(if (mode == index) palette.button else palette.card).clickable { mode = index }.padding(8.dp))
         }
         if (mode == 0) OutlinedTextField(day, { day = it.filter { ch -> ch.isDigit() } }, label = { Text("Число") }, singleLine = true)
+        if (mode == 1) {
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                DayOfWeek.entries.forEach { dow ->
+                    Text(
+                        dayNames[dow.value - 1],
+                        color = if (weekDay == dow) palette.buttonInk else palette.ink,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (weekDay == dow) palette.button else palette.card).clickable { weekDay = dow }.padding(vertical = 8.dp),
+                    )
+                }
+            }
+        }
         Text("Сохранить", color = palette.buttonInk, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp).clip(RoundedCornerShape(16.dp)).background(palette.button).clickable {
             val number = day.toIntOrNull()?.coerceIn(1, 28) ?: 1
             val start = when (mode) {
-                1 -> LocalDate.now().with(DayOfWeek.MONDAY)
+                1 -> LocalDate.now().with(weekDay)
                 else -> LocalDate.now().withDayOfMonth(number.coerceAtMost(LocalDate.now().lengthOfMonth()))
             }
             val frequency = when (mode) { 1 -> Frequency.WEEKLY; 2 -> Frequency.QUARTERLY; 3 -> Frequency.YEARLY; else -> Frequency.MONTHLY }
@@ -138,7 +158,7 @@ fun AutopayEditBody(ledger: Ledger, id: String?, onBack: () -> Unit, onSave: (Pl
 }
 
 private fun scheduleText(payment: PlannedPayment) = when (payment.frequency) {
-    Frequency.WEEKLY -> "каждую неделю"
+    Frequency.WEEKLY -> "каждую неделю, ${dayNames[payment.start.dayOfWeek.value - 1].lowercase()}"
     Frequency.MONTHLY -> "каждый месяц, ${payment.start.dayOfMonth} числа"
     Frequency.QUARTERLY -> "раз в квартал"
     Frequency.YEARLY -> "раз в год"

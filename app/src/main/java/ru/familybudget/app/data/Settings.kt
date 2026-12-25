@@ -19,12 +19,23 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
 enum class ButtonShape { ROUND, SQUARE }
 
+enum class BudgetMode { PERSONAL, SHARED }
+
+enum class AppLanguage { RU, EN }
+
+data class CurrencyOption(val code: String, val symbol: String, val title: String)
+
 data class AppSettings(
     val theme: ThemeMode = ThemeMode.SYSTEM,
     val fontScale: Float = 1f,
     val monthStartDay: Int = 1,
     val buttonShape: ButtonShape = ButtonShape.ROUND,
     val amoledBlack: Boolean = false,
+    val budgetMode: BudgetMode = BudgetMode.PERSONAL,
+    val profileName: String = "Основной профиль",
+    val soundsEnabled: Boolean = true,
+    val currency: String = "RUB",
+    val language: AppLanguage = AppLanguage.RU,
 )
 
 private val Context.settingsStore by preferencesDataStore("settings")
@@ -34,8 +45,19 @@ private val Context.secretStore by preferencesDataStore("secrets")
 class SettingsStore @Inject constructor(@ApplicationContext private val context: Context) {
     companion object {
         const val BACKUP_FOLDER = "/Finance/Backups"
-        val FONT_SCALES = listOf(0.9f, 1.0f, 1.15f, 1.3f)
+        val FONT_SCALES = listOf(0.9f, 1.0f, 1.15f)
+        val CURRENCIES = listOf(
+            CurrencyOption("RUB", "₽", "Российский рубль"),
+            CurrencyOption("USD", "$", "Доллар США"),
+            CurrencyOption("EUR", "€", "Евро"),
+            CurrencyOption("UZS", "сўм", "Узбекский сум"),
+            CurrencyOption("KZT", "₸", "Казахстанский тенге"),
+            CurrencyOption("GBP", "£", "Фунт стерлингов"),
+            CurrencyOption("CNY", "¥", "Китайский юань"),
+            CurrencyOption("TRY", "₺", "Турецкая лира"),
+        )
     }
+
     private val themeKey = stringPreferencesKey("theme")
     private val folderKey = stringPreferencesKey("yandex_folder")
     private val remindedKey = longPreferencesKey("property_reminded")
@@ -49,6 +71,11 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
     private val monthStartKey = intPreferencesKey("month_start_day")
     private val buttonShapeKey = stringPreferencesKey("button_shape")
     private val amoledBlackKey = booleanPreferencesKey("amoled_black")
+    private val budgetModeKey = stringPreferencesKey("budget_mode")
+    private val profileNameKey = stringPreferencesKey("profile_name")
+    private val soundsEnabledKey = booleanPreferencesKey("sounds_enabled")
+    private val currencyKey = stringPreferencesKey("currency")
+    private val languageKey = stringPreferencesKey("language")
 
     val theme: Flow<ThemeMode> = context.settingsStore.data.map { prefs ->
         when (prefs[themeKey]) {
@@ -108,7 +135,8 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
     }
 
     val fontScale: Flow<Float> = context.settingsStore.data.map { prefs ->
-        prefs[fontKey]?.takeIf { it in FONT_SCALES } ?: 1f
+        val raw = prefs[fontKey] ?: 1f
+        FONT_SCALES.minBy { kotlin.math.abs(it - raw) }
     }
 
     suspend fun setFontScale(value: Float) {
@@ -126,13 +154,14 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
         context.settingsStore.edit { prefs -> if (id.isNullOrBlank()) prefs.remove(incomeAccountKey) else prefs[incomeAccountKey] = id }
     }
 
-    val monthStartDay: Flow<Int> = context.settingsStore.data.map { (it[monthStartKey] ?: 1).coerceIn(1, 28) }
+    // День начала бюджетного месяца всегда 1-е число
+    val monthStartDay: Flow<Int> = context.settingsStore.data.map { 1 }
 
     suspend fun setMonthStartDay(day: Int) {
-        context.settingsStore.edit { it[monthStartKey] = day.coerceIn(1, 28) }
+        context.settingsStore.edit { it[monthStartKey] = 1 }
     }
 
-    suspend fun monthStartDayNow(): Int = context.settingsStore.data.first()[monthStartKey]?.coerceIn(1, 28) ?: 1
+    suspend fun monthStartDayNow(): Int = 1
 
     val buttonShape: Flow<ButtonShape> = context.settingsStore.data.map { prefs ->
         when (prefs[buttonShapeKey]) {
@@ -157,6 +186,49 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
     }
 
     suspend fun buttonShapeNow(): ButtonShape = buttonShape.first()
-
     suspend fun amoledBlackNow(): Boolean = context.settingsStore.data.first()[amoledBlackKey] ?: false
+
+    val budgetMode: Flow<BudgetMode> = context.settingsStore.data.map { prefs ->
+        when (prefs[budgetModeKey]) {
+            "shared" -> BudgetMode.SHARED
+            else -> BudgetMode.PERSONAL
+        }
+    }
+
+    suspend fun setBudgetMode(mode: BudgetMode) {
+        context.settingsStore.edit { prefs ->
+            prefs[budgetModeKey] = if (mode == BudgetMode.SHARED) "shared" else "personal"
+        }
+    }
+
+    val profileName: Flow<String> = context.settingsStore.data.map { it[profileNameKey]?.takeIf { s -> s.isNotBlank() } ?: "Основной профиль" }
+
+    suspend fun setProfileName(name: String) {
+        context.settingsStore.edit { it[profileNameKey] = name.trim().ifBlank { "Основной профиль" } }
+    }
+
+    val soundsEnabled: Flow<Boolean> = context.settingsStore.data.map { it[soundsEnabledKey] ?: true }
+
+    suspend fun setSoundsEnabled(enabled: Boolean) {
+        context.settingsStore.edit { it[soundsEnabledKey] = enabled }
+    }
+
+    val currency: Flow<String> = context.settingsStore.data.map { it[currencyKey] ?: "RUB" }
+
+    suspend fun setCurrency(code: String) {
+        context.settingsStore.edit { it[currencyKey] = code.ifBlank { "RUB" } }
+    }
+
+    val language: Flow<AppLanguage> = context.settingsStore.data.map { prefs ->
+        when (prefs[languageKey]) {
+            "en" -> AppLanguage.EN
+            else -> AppLanguage.RU
+        }
+    }
+
+    suspend fun setLanguage(lang: AppLanguage) {
+        context.settingsStore.edit { prefs ->
+            prefs[languageKey] = if (lang == AppLanguage.EN) "en" else "ru"
+        }
+    }
 }

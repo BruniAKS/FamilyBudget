@@ -48,19 +48,19 @@ class ChartsViewModel @Inject constructor(session: Session) : ViewModel() {
 }
 
 @Composable
-fun ChartsRoute(onBack: () -> Unit) {
+fun ChartsRoute(initialMode: Int = 0, onBack: () -> Unit) {
     val vm: ChartsViewModel = hiltViewModel()
     val ledger by vm.ledger.collectAsState()
-    ChartsBody(ledger, onBack)
+    ChartsBody(ledger, initialMode, onBack)
 }
 
 @Composable
-fun ChartsPreview() = ChartsBody(previewLedger(), {})
+fun ChartsPreview() = ChartsBody(previewLedger(), 0, {})
 
 @Composable
-fun ChartsBody(ledger: Ledger, onBack: () -> Unit) {
+fun ChartsBody(ledger: Ledger, initialMode: Int = 0, onBack: () -> Unit) {
     val palette = LocalPalette.current
-    var mode by remember { mutableIntStateOf(0) }
+    var mode by remember(initialMode) { mutableIntStateOf(initialMode.coerceIn(0, 2)) }
     var months by remember { mutableIntStateOf(6) }
     var accountId by remember { mutableStateOf(ledger.accounts.firstOrNull()?.id) }
     val end = YearMonth.now()
@@ -73,28 +73,36 @@ fun ChartsBody(ledger: Ledger, onBack: () -> Unit) {
     }
     Column(Modifier.fillMaxSize().background(palette.page).verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("‹ Графики", color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable(onClick = onBack))
-        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("Расходы", "Доходы", "Остаток", "Доходы − Расходы").forEachIndexed { index, label ->
-                Text(label, color = if (mode == index) palette.buttonInk else palette.ink, fontSize = 12.sp, modifier = Modifier.background(if (mode == index) palette.button else palette.card).clickable { mode = index }.padding(8.dp))
+        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("Расходы", "Доходы", "Расходы vs. Доходы").forEachIndexed { index, label ->
+                Text(
+                    label,
+                    color = if (mode == index) palette.buttonInk else palette.ink,
+                    fontSize = 12.sp,
+                    fontWeight = if (mode == index) FontWeight.SemiBold else FontWeight.Normal,
+                    modifier = Modifier
+                        .background(if (mode == index) palette.button else palette.card, androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                        .clickable { mode = index }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                )
             }
         }
-        Row(Modifier.padding(top = 8.dp)) {
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(6, 12).forEach { value ->
-                Text("$value мес.", color = if (months == value) palette.buttonInk else palette.ink, modifier = Modifier.padding(end = 8.dp).background(if (months == value) palette.button else palette.card).clickable { months = value }.padding(8.dp))
+                Text(
+                    "$value мес",
+                    color = if (months == value) palette.buttonInk else palette.ink,
+                    fontSize = 13.sp,
+                    fontWeight = if (months == value) FontWeight.SemiBold else FontWeight.Normal,
+                    modifier = Modifier
+                        .background(if (months == value) palette.button else palette.card, androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                        .clickable { months = value }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                )
             }
         }
-        if (mode == 2) {
-            Text("Счёт: ${ledger.accounts.firstOrNull { it.id == accountId }?.name ?: "—"}", color = palette.ink, modifier = Modifier.padding(top = 8.dp).clickable {
-                val ids = ledger.accounts.filter { !it.archived }.map { it.id }
-                if (ids.isNotEmpty()) accountId = ids[(ids.indexOf(accountId) + 1).mod(ids.size)]
-            })
-        }
-        val series = when (mode) {
-            1 -> income
-            2 -> balance
-            else -> expense
-        }
-        if (mode == 3) OverlayChart(labels, income, expense) else BarOrLine(labels, series, mode == 2)
+        val series = if (mode == 1) income else expense
+        if (mode == 2) OverlayChart(labels, income, expense) else BarOrLine(labels, series, false)
     }
 }
 

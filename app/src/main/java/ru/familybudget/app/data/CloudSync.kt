@@ -328,7 +328,7 @@ class CloudSync @Inject constructor(
         "openingBalanceKopecks" to e.openingBalanceKopecks, "openingDate" to e.openingDate,
         "valuationDate" to (e.valuationDate ?: ""), "archived" to e.archived,
         "updatedAt" to e.updatedAt, "deleted" to e.deleted,
-        "iconKey" to e.iconKey, "colorIdx" to e.colorIdx, "isReserve" to e.isReserve,
+        "iconKey" to e.iconKey, "colorIdx" to e.colorIdx, "isReserve" to e.isReserve, "capitalBucket" to e.capitalBucket,
     )
 
     private fun categoryGroupMap(e: CategoryGroupEntity) = mapOf(
@@ -399,6 +399,7 @@ class CloudSync @Inject constructor(
         iconKey = d.str("iconKey") ?: "wallet",
         colorIdx = d.lng("colorIdx").toInt(),
         isReserve = d.bool("isReserve"),
+        capitalBucket = d.str("capitalBucket") ?: if (d.str("groupName") == "PROPERTY") "PROPERTY" else if (d.bool("isReserve")) "RESERVE" else "CASH",
     )
 
     private fun categoryGroupEntity(h: String, d: DocumentSnapshot) = CategoryGroupEntity(

@@ -13,6 +13,8 @@ enum class TransferDirection { OUT, IN }
 
 enum class CapitalGroup { RESERVE, INVESTMENTS, ACCOUNTS, CASH, PROPERTY }
 
+enum class CapitalBucket { CASH, RESERVE, PROPERTY }
+
 enum class Frequency { WEEKLY, MONTHLY, QUARTERLY, YEARLY }
 
 enum class OccurrenceStatus { PENDING, POSTED, SKIPPED }
@@ -48,6 +50,11 @@ data class Account(
     val iconKey: String = "wallet",
     val colorIdx: Int = 0,
     val isReserve: Boolean = (group == CapitalGroup.RESERVE || group == CapitalGroup.INVESTMENTS || group == CapitalGroup.PROPERTY),
+    val capitalBucket: CapitalBucket = when {
+        group == CapitalGroup.PROPERTY -> CapitalBucket.PROPERTY
+        isReserve || group == CapitalGroup.RESERVE || group == CapitalGroup.INVESTMENTS -> CapitalBucket.RESERVE
+        else -> CapitalBucket.CASH
+    },
 )
 
 data class CategoryGroup(

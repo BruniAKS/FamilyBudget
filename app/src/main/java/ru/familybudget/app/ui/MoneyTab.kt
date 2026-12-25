@@ -395,7 +395,7 @@ fun MoneyTabBody(
                             }
                             else -> {
                                 val cat = quick[idx - 2]
-                                CategoryIconBadge(if (cat.iconKey == "star") IconCatalog.defaultIconFor(cat.name) else cat.iconKey, if (cat.colorIdx == 0) (cat.name.hashCode().and(0x7fffffff) % PaletteColors.all.size) else cat.colorIdx, size = 34.dp)
+                                CategoryIconBadge(cat.iconKey, cat.colorIdx, size = 34.dp)
                                 Text(cat.name, color = palette.ink, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                                 groupName(cat)?.let {
                                     Text(it, color = palette.muted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -574,7 +574,7 @@ private fun AllCategoriesSheet(
                         if (children.isEmpty()) Text("В группе пока нет статей", color = palette.muted, fontSize = 13.sp)
                         children.forEach { c ->
                             Row(Modifier.fillMaxWidth().clickable { onPick(c.id) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                CategoryIconBadge(if (c.iconKey == "star") IconCatalog.defaultIconFor(c.name) else c.iconKey, if (c.colorIdx == 0) (c.name.hashCode().and(0x7fffffff) % PaletteColors.all.size) else c.colorIdx, size = 28.dp)
+                                CategoryIconBadge(c.iconKey, c.colorIdx, size = 28.dp)
                                 Text(c.name, color = palette.ink, modifier = Modifier.padding(start = 10.dp))
                             }
                         }
@@ -630,7 +630,7 @@ private fun SearchDialog(ledger: Ledger, kind: OperationType, onDismiss: () -> U
 private fun SearchRow(c: Category, onPick: (String) -> Unit) {
     val palette = LocalPalette.current
     Row(Modifier.fillMaxWidth().clickable { onPick(c.id) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        CategoryIconBadge(if (c.iconKey == "star") IconCatalog.defaultIconFor(c.name) else c.iconKey, if (c.colorIdx == 0) (c.name.hashCode().and(0x7fffffff) % PaletteColors.all.size) else c.colorIdx, size = 28.dp)
+        CategoryIconBadge(c.iconKey, c.colorIdx, size = 28.dp)
         Text(c.name, color = palette.ink, modifier = Modifier.padding(start = 10.dp))
     }
 }

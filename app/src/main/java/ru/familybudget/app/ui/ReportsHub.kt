@@ -144,7 +144,7 @@ fun ReportsHubBody(
     }
 }
 
-private data class Bucket(
+internal data class Bucket(
     val key: String,
     val name: String,
     val iconKey: String,
@@ -153,7 +153,7 @@ private data class Bucket(
     val amount: Long,
 )
 
-private fun buildBuckets(ledger: Ledger, ops: List<Operation>, byGroup: Boolean): List<Bucket> {
+internal fun buildBuckets(ledger: Ledger, ops: List<Operation>, byGroup: Boolean): List<Bucket> {
     val map = LinkedHashMap<String, Bucket>()
     ops.forEach { op ->
         val cat = ledger.categories.firstOrNull { it.id == op.categoryId }
@@ -336,7 +336,7 @@ private fun BudgetPage(
     val groupIds = groups.map { it.id }.toSet()
     val cats = ledger.categories.filter { it.kind == ck && !it.archived }
     fun spentCat(id: String) = ops.filter { it.categoryId == id }.sumOf { it.amountKopecks }
-    fun spentGroup(gid: String) = cats.filter { it.groupId == gid }.sumOf { spentCat(it.id) }
+    fun spentGroup(gid: String) = ledger.categories.filter { it.kind == ck && it.groupId == gid }.sumOf { spentCat(it.id) }
 
     val top = groups.map { g -> LimitItem("group:${g.id}", g.name, g.iconKey, g.colorIdx, true, g.id, spentGroup(g.id)) } +
         cats.filter { it.groupId == null || it.groupId !in groupIds }

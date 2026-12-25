@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -74,6 +76,7 @@ import ru.familybudget.core.credit.termKindLabel
 import ru.familybudget.core.balance.shareLabel
 import ru.familybudget.core.exporting.CsvExport
 import ru.familybudget.core.exporting.ExportRow
+import ru.familybudget.core.model.CapitalBucket
 import ru.familybudget.core.model.CapitalGroup
 import ru.familybudget.core.model.CategoryKind
 import ru.familybudget.core.model.CategoryLimit
@@ -146,78 +149,71 @@ fun LimitsPreview() {
 
 @Composable
 fun CapitalPreview(
-    series: List<Long> = listOf(6_200_000_00, 6_400_000_00, 6_550_000_00, 6_700_000_00, 6_900_000_00, 7_012_000_00),
-    monthDelta: Long = 10_700_000,
+    series: List<Long> = listOf(930_000_000L, 945_000_000L, 952_000_000L, 964_000_000L, 973_039_800L),
+    monthDelta: Long = 12_400_000L,
     withCredit: Boolean = false,
 ) {
     val palette = LocalPalette.current
-    val sums = listOf(
-        CapitalGroup.RESERVE to 1_800_000_00L,
-        CapitalGroup.INVESTMENTS to 4_350_000_00L,
-        CapitalGroup.ACCOUNTS to 612_000_00L,
-        CapitalGroup.CASH to 250_000_00L,
-        CapitalGroup.PROPERTY to 0L,
-    )
-    val net = sums.sumOf { it.second }
-    val deltaColor = if (monthDelta >= 0) palette.positive else palette.negative
-    Column(Modifier.fillMaxSize().background(palette.page).verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Text("Капитал", color = palette.ink, fontSize = 26.sp)
-        Column(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(30.dp)).background(palette.capitalBg).padding(18.dp)) {
-            Text("Чистый капитал · на 18 июня", color = palette.ink.copy(alpha = 0.7f), fontSize = 13.sp)
-            Text(ru.familybudget.core.money.Kopecks(net).formatRub(), color = palette.ink, fontSize = 40.sp, modifier = Modifier.padding(vertical = 6.dp))
-            Text(
-                "${ru.familybudget.core.money.Kopecks(monthDelta).formatRub(withSign = true)} за месяц",
-                color = deltaColor,
-                fontSize = 12.sp,
-                modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(deltaColor.copy(alpha = 0.16f)).padding(horizontal = 10.dp, vertical = 4.dp),
-            )
-            Text("+632 000 ₽ с января", color = palette.ink.copy(alpha = 0.65f), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
-            if (series.isNotEmpty()) {
-                Sparkline(series, palette.ink, Modifier.fillMaxWidth().height(72.dp))
-            }
-        }
-        Text("Структура капитала", color = palette.ink, fontSize = 16.sp, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp))
-        Row(Modifier.fillMaxWidth().height(16.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            sums.filter { it.second > 0 }.forEach { (group, sum) ->
-                Box(Modifier.weight(sum.toFloat()).fillMaxSize().clip(RoundedCornerShape(8.dp)).background(groupColor(group)))
-            }
-        }
-        sums.forEach { (group, sum) ->
-            Row(Modifier.fillMaxWidth().height(50.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(38.dp).clip(RoundedCornerShape(14.dp)).background(groupColor(group).copy(alpha = 0.3f)), contentAlignment = Alignment.Center) {
-                    Icon(iconFor(groupIcon(group)), null, tint = groupColor(group))
-                }
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text(groupTitle(group), color = palette.ink, fontSize = 14.sp)
-                    Text("${shareLabel(sum, net)} капитала", color = palette.muted, fontSize = 12.sp)
-                }
-                Text(ru.familybudget.core.money.Kopecks(sum).formatRub(), color = palette.ink, fontSize = 14.sp)
-            }
-        }
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp)
-                .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(palette.incomeBg)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text("Зафиксировать остатки", color = palette.positive, fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 1)
-            Text("30 июня 2027", color = palette.positive, fontSize = 12.sp, textAlign = TextAlign.Center, maxLines = 1)
-        }
-        if (withCredit) {
-            Column(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(24.dp)).background(palette.card).padding(16.dp)) {
-                Text("Обязательства", color = palette.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text("долг 420 000 ₽", color = palette.negative, fontWeight = FontWeight.Bold)
-                Text("Ипотека · платёж 35 000 ₽ · 12 числа", color = palette.ink, modifier = Modifier.padding(top = 8.dp))
-                Text("Долгосрочный (>12 мес)", color = palette.muted, fontSize = 12.sp)
-                Text("остаток 420 000 ₽", color = palette.negative, fontSize = 13.sp)
-                Text("Платежи по кредитам за месяц: 35 000 ₽ (проценты 8 200 ₽)", color = palette.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
-                Text("Добавить кредит", color = palette.buttonInk, modifier = Modifier.padding(top = 8.dp).clip(RoundedCornerShape(14.dp)).background(palette.button).padding(horizontal = 12.dp, vertical = 8.dp))
-            }
-        }
+    val ledger = previewLedger()
+    val today = LocalDate.of(2027, 6, 4)
+    val accounts = ledger.accounts.filter { !it.archived }
+    fun bal(id: String) = Balances.balanceAt(id, today, ledger.accounts, ledger.snapshots, ledger.operations)
+    val reserveAccounts = accounts.filter { it.capitalBucket == CapitalBucket.RESERVE }
+    val cashAccounts = accounts.filter { it.capitalBucket == CapitalBucket.CASH }
+    val propertyAccounts = accounts.filter { it.capitalBucket == CapitalBucket.PROPERTY }
+    val creditsTotal = if (withCredit) 85_000_000L else ledger.credits.filter { !it.closed }.sumOf { Credits.outstanding(it, ledger.operations) }
+
+    Column(Modifier.fillMaxSize().background(palette.page).padding(horizontal = 16.dp, vertical = 14.dp)) {
+        CapitalContent(
+            asOfLabel = Ru.dayMonth(today),
+            net = Balances.netWorthWithDebt(today, accounts, ledger.snapshots, ledger.operations, ledger.credits),
+            monthDelta = monthDelta,
+            yearDelta = monthDelta,
+            points = series,
+            reserveAccounts = reserveAccounts,
+            cashAccounts = cashAccounts,
+            propertyAccounts = propertyAccounts,
+            creditsTotal = creditsTotal,
+            balanceOf = ::bal,
+        )
+    }
+}
+
+@Composable
+fun CapitalPreviewLarge(
+    netAmountKopecks: Long = 1006744660L,
+    monthDeltaKopecks: Long = -3455340L,
+    yearDeltaKopecks: Long = -3455340L,
+) {
+    val palette = LocalPalette.current
+    val ledger = previewLedger()
+    val today = LocalDate.of(2026, 12, 1)
+    val accounts = ledger.accounts.filter { !it.archived }
+    fun bal(id: String) = Balances.balanceAt(id, today, ledger.accounts, ledger.snapshots, ledger.operations)
+    val reserveAccounts = accounts.filter { it.capitalBucket == CapitalBucket.RESERVE }
+    val cashAccounts = accounts.filter { it.capitalBucket == CapitalBucket.CASH }
+    val propertyAccounts = accounts.filter { it.capitalBucket == CapitalBucket.PROPERTY }
+    val creditsTotal = ledger.credits.filter { !it.closed }.sumOf { Credits.outstanding(it, ledger.operations) }
+
+    Column(Modifier.fillMaxSize().background(palette.page).padding(horizontal = 16.dp, vertical = 14.dp)) {
+        CapitalContent(
+            asOfLabel = Ru.dayMonth(today),
+            net = netAmountKopecks,
+            monthDelta = monthDeltaKopecks,
+            yearDelta = yearDeltaKopecks,
+            points = listOf(
+                netAmountKopecks - monthDeltaKopecks * 4,
+                netAmountKopecks - monthDeltaKopecks * 3,
+                netAmountKopecks - monthDeltaKopecks * 2,
+                netAmountKopecks - monthDeltaKopecks,
+                netAmountKopecks,
+            ),
+            reserveAccounts = reserveAccounts,
+            cashAccounts = cashAccounts,
+            propertyAccounts = propertyAccounts,
+            creditsTotal = creditsTotal,
+            balanceOf = ::bal,
+        )
     }
 }
 
@@ -274,7 +270,7 @@ private fun LimitsRouteBody(ledger: ru.familybudget.app.data.Ledger, month: java
             items(categories, key = { it.id }) { category ->
                 val spent = ops.filter { it.categoryId == category.id }.sumOf { it.amountKopecks }
                 val limit = limits.firstOrNull { it.categoryId == category.id }?.limitKopecks ?: 0L
-                LimitCard(category.name, category.icon, category.color, category.container, spent, limit) {}
+                LimitCard(category.name, category.iconKey, category.colorIdx, spent, limit) {}
             }
         }
         }
@@ -336,7 +332,7 @@ fun LimitsRoute(onAccounts: () -> Unit) {
             items(categories, key = { it.id }) { category ->
                 val spent = ops.filter { it.categoryId == category.id }.sumOf { it.amountKopecks }
                 val limit = limits.firstOrNull { it.categoryId == category.id }?.limitKopecks ?: 0L
-                LimitCard(category.name, category.icon, category.color, category.container, spent, limit) {
+                LimitCard(category.name, category.iconKey, category.colorIdx, spent, limit) {
                     val current = limits.firstOrNull { it.categoryId == category.id }?.limitKopecks ?: 0L
                     raw = if (current == 0L) "" else (current / 100).toString()
                     edit = category.id
@@ -346,21 +342,28 @@ fun LimitsRoute(onAccounts: () -> Unit) {
         }
     }
     if (edit != null) {
-        AlertDialog(
-            onDismissRequest = { edit = null },
-            title = { Text(ledger.categories.firstOrNull { it.id == edit }?.name ?: "Лимит") },
-            text = { OutlinedTextField(raw, { raw = it.filter { ch -> ch.isDigit() } }, label = { Text("Лимит, ₽") }, singleLine = true) },
-            confirmButton = { TextButton(onClick = { vm.setLimit(edit!!, month, raw); edit = null }) { Text("Сохранить") } },
-            dismissButton = { TextButton(onClick = { edit = null }) { Text("Отмена") } },
-        )
+        FullScreenEditDialog(
+            title = ledger.categories.firstOrNull { it.id == edit }?.name ?: "Лимит",
+            onDismiss = { edit = null },
+            onSave = { vm.setLimit(edit!!, month, raw); edit = null },
+        ) {
+            OutlinedTextField(
+                value = raw,
+                onValueChange = { raw = it.filter { ch -> ch.isDigit() } },
+                label = { Text("Лимит, ₽") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }
 
 @Composable
-private fun LimitCard(name: String, icon: String, color: Long, container: Long, spent: Long, limit: Long, onClick: () -> Unit) {
+private fun LimitCard(name: String, iconKey: String, colorIdx: Int, spent: Long, limit: Long, onClick: () -> Unit) {
     val palette = LocalPalette.current
-    val bg = Color(container)
-    val tileInk = Color(0xFF1A1816)
+    val accent = PaletteColors.colorFor(colorIdx)
+    val bg = accent.copy(alpha = if (palette.dark) 0.22f else 0.15f)
+    val tileInk = if (palette.dark) palette.ink else Color(0xFF1A1816)
     val ratio = if (limit == 0L) 0f else spent.toFloat() / limit
     val over = limit > 0 && spent > limit
     val pct = if (limit == 0L) 0 else (spent * 100 / limit).toInt()
@@ -374,7 +377,7 @@ private fun LimitCard(name: String, icon: String, color: Long, container: Long, 
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-            Ring(ratio.coerceIn(0f, 1f), if (over) palette.negative else Color(color))
+            Ring(ratio.coerceIn(0f, 1f), if (over) palette.negative else accent)
             Text("$pct%", color = if (over) palette.negative else tileInk, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }
         FitLabel(shortCategoryName(name), color = tileInk, modifier = Modifier.padding(top = 2.dp))
@@ -475,100 +478,27 @@ fun CapitalRoute(onAccounts: () -> Unit, onCredit: (String?) -> Unit = {}) {
     val staleProperty = accounts.any {
         it.group == CapitalGroup.PROPERTY && it.valuationDate != null && ChronoUnit.DAYS.between(it.valuationDate, today) >= 90
     }
+    val reserveAccounts = accounts.filter { it.capitalBucket == CapitalBucket.RESERVE }
+    val cashAccounts = accounts.filter { it.capitalBucket == CapitalBucket.CASH }
+    val propertyAccounts = accounts.filter { it.capitalBucket == CapitalBucket.PROPERTY }
+    val creditsTotal = ledger.credits.filter { !it.closed }.sumOf { Credits.outstanding(it, ledger.operations) }
+
     Column(Modifier.fillMaxSize().background(palette.page).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
         TitleMonth("Капитал", month, { vm.shift(-1) }, { vm.shift(1) })
-        val monthDelta = net - prev
-        val yearDelta = net - start
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(palette.capitalBg).padding(top = 18.dp, bottom = 8.dp)) {
-            Column(Modifier.padding(horizontal = 18.dp)) {
-                Text("Чистый капитал · на ${Ru.dayMonth(asOf)}", color = palette.ink.copy(alpha = 0.7f), fontSize = 13.sp)
-                Text(Kopecks(net).formatRub(), color = palette.ink, fontSize = 40.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
-                val deltaColor = if (monthDelta >= 0) palette.positive else palette.negative
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "${Kopecks(monthDelta).formatRub(withSign = true)} за месяц",
-                        color = deltaColor,
-                        fontSize = 12.sp,
-                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(deltaColor.copy(alpha = 0.16f)).padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
-                    Text(
-                        "  ${Kopecks(yearDelta).formatRub(withSign = true)} с января",
-                        color = palette.ink.copy(alpha = 0.65f),
-                        fontSize = 12.sp,
-                    )
-                }
-            }
-            if (points.isNotEmpty()) {
-                Sparkline(points, palette.ink, Modifier.fillMaxWidth().height(120.dp).padding(top = 8.dp))
-            }
-        }
-        if (staleProperty) {
-            Text(
-                "Пора обновить оценку нежилого помещения — раз в квартал.",
-                color = palette.expenseFg,
-                modifier = Modifier.padding(top = 12.dp),
-            )
-        }
-
-        val reserveAccounts = accounts.filter { it.isReserve }
-        val operationalAccounts = accounts.filter { !it.isReserve }
-        val reserveTotal = reserveAccounts.sumOf { balance(it.id, asOf) }
-
-        if (reserveAccounts.isNotEmpty()) {
-            SectionTitle("Резервный фонд", "Изменить", onAccounts)
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(palette.capitalBg).padding(16.dp)) {
-                Text(Kopecks(reserveTotal).formatRub(), color = palette.ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                reserveAccounts.forEach { account ->
-                    val bal = balance(account.id, asOf)
-                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        CategoryIconBadge(account.iconKey, account.colorIdx, size = 30.dp)
-                        Text(account.name, color = palette.ink, fontSize = 14.sp, modifier = Modifier.weight(1f).padding(horizontal = 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(Kopecks(bal).formatRub(), color = palette.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        }
-
-        if (operationalAccounts.isNotEmpty()) {
-            SectionTitle("Оперативные счета", "Изменить", onAccounts)
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(palette.card).padding(16.dp)) {
-                operationalAccounts.forEach { account ->
-                    val bal = balance(account.id, asOf)
-                    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        CategoryIconBadge(account.iconKey, account.colorIdx, size = 30.dp)
-                        Text(account.name, color = palette.ink, fontSize = 14.sp, modifier = Modifier.weight(1f).padding(horizontal = 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(Kopecks(bal).formatRub(), color = palette.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        }
-
-        SectionTitle("Структура капитала")
-        val groupSums = CapitalGroup.entries.map { group ->
-            group to accounts.filter { it.group == group }.sumOf { balance(it.id, asOf) }
-        }
-        Row(Modifier.fillMaxWidth().height(16.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            groupSums.filter { it.second > 0 }.forEach { (group, sum) ->
-                Box(Modifier.weight(sum.coerceAtLeast(1).toFloat()).fillMaxSize().clip(RoundedCornerShape(8.dp)).background(groupColor(group)))
-            }
-        }
-        Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-            groupSums.forEach { (group, sum) ->
-                Row(Modifier.fillMaxWidth().height(50.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(38.dp).clip(RoundedCornerShape(14.dp)).background(groupColor(group).copy(alpha = if (palette.dark) 0.35f else 0.25f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(iconFor(groupIcon(group)), null, tint = groupColor(group), modifier = Modifier.size(18.dp))
-                    }
-                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                        Text(groupTitle(group), color = palette.ink, fontSize = 14.sp)
-                        Text("${shareLabel(sum, net)} капитала", color = palette.muted, fontSize = 12.sp)
-                    }
-                    Text(Kopecks(sum).formatRub(), color = palette.ink, fontSize = 14.sp)
-                }
-            }
-        }
+        CapitalContent(
+            asOfLabel = Ru.dayMonth(asOf),
+            net = net,
+            monthDelta = net - prev,
+            yearDelta = net - start,
+            points = points,
+            reserveAccounts = reserveAccounts,
+            cashAccounts = cashAccounts,
+            propertyAccounts = propertyAccounts,
+            creditsTotal = creditsTotal,
+            balanceOf = { balance(it, asOf) },
+            onEdit = onAccounts,
+            staleProperty = staleProperty,
+        )
         Spacer(Modifier.height(8.dp))
         ObligationsBlock(ledger, month, onCredit)
         Spacer(Modifier.height(8.dp))
@@ -588,33 +518,257 @@ fun CapitalRoute(onAccounts: () -> Unit, onCredit: (String?) -> Unit = {}) {
             Text("Зафиксировать остатки", color = palette.positive, fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 1)
             Text(Ru.dayMonthYear(asOf), color = palette.positive, fontSize = 12.sp, textAlign = TextAlign.Center, maxLines = 1)
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(96.dp))
     }
     if (snapshot) {
-        AlertDialog(
-            onDismissRequest = { snapshot = false },
-            title = { Text("Остатки на ${Ru.dayMonthYear(asOf)}") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    accounts.forEach { account ->
-                        OutlinedTextField(
-                            draft[account.id].orEmpty(),
-                            { value -> draft = draft + (account.id to value) },
-                            label = { Text(account.name) },
-                            singleLine = true,
-                            modifier = Modifier.padding(bottom = 8.dp),
-                        )
-                    }
+        FullScreenEditDialog(
+            title = "Остатки на ${Ru.dayMonthYear(asOf)}",
+            onDismiss = { snapshot = false },
+            onSave = {
+                vm.saveSnapshot(asOf, draft.mapValues { parseAmount(it.value).value })
+                snapshot = false
+            },
+        ) {
+            accounts.forEach { account ->
+                OutlinedTextField(
+                    draft[account.id].orEmpty(),
+                    { value -> draft = draft + (account.id to value) },
+                    label = { Text(account.name) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CapitalContent(
+    asOfLabel: String,
+    net: Long,
+    monthDelta: Long,
+    yearDelta: Long,
+    points: List<Long>,
+    reserveAccounts: List<ru.familybudget.core.model.Account>,
+    cashAccounts: List<ru.familybudget.core.model.Account>,
+    propertyAccounts: List<ru.familybudget.core.model.Account>,
+    creditsTotal: Long,
+    balanceOf: (String) -> Long,
+    onEdit: () -> Unit = {},
+    staleProperty: Boolean = false,
+) {
+    val palette = LocalPalette.current
+    val reserveTotal = reserveAccounts.sumOf { balanceOf(it.id) }
+    val cashTotal = cashAccounts.sumOf { balanceOf(it.id) }
+    val propertyTotal = propertyAccounts.sumOf { balanceOf(it.id) }
+    val positiveTotal = (reserveTotal.coerceAtLeast(0) + cashTotal.coerceAtLeast(0) + propertyTotal.coerceAtLeast(0)).coerceAtLeast(1L)
+
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(palette.capitalBg).padding(top = 18.dp, bottom = 8.dp)) {
+            Column(Modifier.padding(horizontal = 18.dp)) {
+                Text("Чистый капитал · на $asOfLabel", color = palette.ink.copy(alpha = 0.7f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                AutoFitText(
+                    text = Kopecks(net).formatRub(),
+                    color = palette.ink,
+                    maxFontSize = 38.sp,
+                    minFontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
+                )
+                val deltaColor = if (monthDelta >= 0) palette.positive else palette.negative
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        "${Kopecks(monthDelta).formatRub(withSign = true)} за месяц",
+                        color = deltaColor,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(deltaColor.copy(alpha = 0.16f)).padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                    Text(
+                        "${Kopecks(yearDelta).formatRub(withSign = true)} с января",
+                        color = palette.ink.copy(alpha = 0.65f),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    )
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.saveSnapshot(asOf, draft.mapValues { parseAmount(it.value).value })
-                    snapshot = false
-                }) { Text("Сохранить") }
-            },
-            dismissButton = { TextButton(onClick = { snapshot = false }) { Text("Отмена") } },
+            }
+            if (points.isNotEmpty()) {
+                Sparkline(points, palette.ink, Modifier.fillMaxWidth().height(120.dp).padding(top = 8.dp))
+            }
+        }
+        if (staleProperty) {
+            Text(
+                "Пора обновить оценку нежилого помещения — раз в квартал.",
+                color = palette.expenseFg,
+                modifier = Modifier.padding(top = 12.dp),
+            )
+        }
+        CapitalStructureSection(
+            reserveTotal = reserveTotal,
+            cashTotal = cashTotal,
+            propertyTotal = propertyTotal,
+            creditsTotal = creditsTotal,
+            positiveTotal = positiveTotal,
         )
+        CapitalBucketCard("Резервный фонд", reserveTotal, reserveAccounts, palette.capitalBg, balanceOf, onEdit)
+        CapitalBucketCard("Денежные средства", cashTotal, cashAccounts, palette.card, balanceOf, onEdit)
+        if (propertyAccounts.isNotEmpty()) {
+            CapitalBucketCard("Недвижимость", propertyTotal, propertyAccounts, palette.card, balanceOf, onEdit)
+        }
+    }
+}
+
+@Composable
+private fun CapitalStructureSection(
+    reserveTotal: Long,
+    cashTotal: Long,
+    propertyTotal: Long,
+    creditsTotal: Long,
+    positiveTotal: Long,
+) {
+    val palette = LocalPalette.current
+    SectionTitle("Структура капитала")
+    val barItems = listOf(
+        PaletteColors.colorFor(4) to reserveTotal,
+        PaletteColors.colorFor(2) to cashTotal,
+        PaletteColors.colorFor(0) to propertyTotal,
+    ).filter { it.second > 0L }
+    if (barItems.isNotEmpty()) {
+        Row(Modifier.fillMaxWidth().height(14.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            barItems.forEach { (color, sum) ->
+                Box(Modifier.weight(sum.coerceAtLeast(1L).toFloat()).fillMaxSize().clip(RoundedCornerShape(7.dp)).background(color))
+            }
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        StructureRow("Резервный фонд", "safe", 4, reserveTotal, "${shareLabel(reserveTotal, positiveTotal)} активов")
+        StructureRow("Денежные средства", "wallet", 2, cashTotal, "${shareLabel(cashTotal, positiveTotal)} активов")
+        StructureRow("Недвижимость", "building", 0, propertyTotal, "${shareLabel(propertyTotal, positiveTotal)} активов")
+        StructureRow(
+            title = "Кредиты",
+            iconKey = "percent",
+            colorIdx = 7,
+            amount = -creditsTotal,
+            subtitle = if (creditsTotal > 0L) "обязательства" else "нет задолженности",
+            amountColor = if (creditsTotal > 0L) palette.negative else palette.muted,
+        )
+    }
+}
+
+@Composable
+private fun StructureRow(
+    title: String,
+    iconKey: String,
+    colorIdx: Int,
+    amount: Long,
+    subtitle: String,
+    amountColor: Color? = null,
+) {
+    val palette = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CategoryIconBadge(iconKey, colorIdx, size = 36.dp)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            AutoFitText(
+                text = title,
+                modifier = Modifier.fillMaxWidth(),
+                color = palette.ink,
+                maxFontSize = 14.sp,
+                minFontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+            )
+            Text(subtitle, color = palette.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        AutoFitText(
+            text = Kopecks(amount).formatRub(),
+            color = amountColor ?: palette.ink,
+            maxFontSize = 14.sp,
+            minFontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun CapitalBucketCard(
+    title: String,
+    total: Long,
+    accounts: List<ru.familybudget.core.model.Account>,
+    cardBg: Color,
+    balanceOf: (String) -> Long,
+    onEdit: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    SectionTitle(title, "Изменить", onEdit)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cardBg).padding(16.dp)) {
+        AutoFitText(
+            text = Kopecks(total).formatRub(),
+            color = palette.ink,
+            maxFontSize = 24.sp,
+            minFontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (accounts.isEmpty()) {
+            Text("Нет счетов в этом разделе", color = palette.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+        } else {
+            accounts.forEach { account ->
+                val bal = balanceOf(account.id)
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CategoryIconBadge(account.iconKey, account.colorIdx, size = 30.dp)
+                    AutoFitText(
+                        text = account.name,
+                        modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+                        color = palette.ink,
+                        maxFontSize = 14.sp,
+                        minFontSize = 10.sp,
+                        maxLines = 1,
+                    )
+                    AutoFitText(
+                        text = Kopecks(bal).formatRub(),
+                        color = palette.ink,
+                        maxFontSize = 14.sp,
+                        minFontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TitleMonth(title: String, month: YearMonth, onPrev: () -> Unit, onNext: () -> Unit) {
+    val palette = LocalPalette.current
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (title == "Лимиты" || title == "Капитал") {
+            AutoFitText(
+                title,
+                modifier = Modifier.weight(1f),
+                color = palette.ink,
+                maxFontSize = 24.sp,
+                minFontSize = 15.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+            )
+        } else Spacer(Modifier.weight(1f))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.ChevronLeft, null, tint = palette.ink, modifier = Modifier.clickable(onClick = onPrev))
+            Text(if (title.toIntOrNull() != null) title else Ru.monthTitle(month), color = palette.ink, modifier = Modifier.padding(horizontal = 4.dp))
+            Icon(Icons.Outlined.ChevronRight, null, tint = palette.ink, modifier = Modifier.clickable(onClick = onNext))
+        }
     }
 }
 
@@ -835,19 +989,6 @@ private fun limitRollup(ops: List<Operation>, limits: List<CategoryLimit>): Limi
 }
 
 @Composable
-private fun TitleMonth(title: String, month: YearMonth, onPrev: () -> Unit, onNext: () -> Unit) {
-    val palette = LocalPalette.current
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (title == "Лимиты" || title == "Капитал") {
-            Text(title, color = palette.ink, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1)
-        } else Spacer(Modifier.weight(1f))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.ChevronLeft, null, tint = palette.ink, modifier = Modifier.clickable(onClick = onPrev))
-            Text(if (title.toIntOrNull() != null) title else Ru.monthTitle(month), color = palette.ink, modifier = Modifier.padding(horizontal = 4.dp))
-            Icon(Icons.Outlined.ChevronRight, null, tint = palette.ink, modifier = Modifier.clickable(onClick = onNext))
-        }
-    }
-}
 
 private fun groupTitle(group: CapitalGroup) = when (group) {
     CapitalGroup.RESERVE -> "Резервный фонд"

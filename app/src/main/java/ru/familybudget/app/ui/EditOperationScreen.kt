@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -145,18 +147,17 @@ fun EditOperationRoute(opId: String, onClose: () -> Unit, onMessage: (String) ->
     val attachments = ledger.attachments[opId].orEmpty()
 
     Column(Modifier.fillMaxSize().background(palette.page).statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onClose) { Text("Отмена", color = palette.ink, fontSize = 16.sp) }
-            Text("Редактирование", color = palette.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            Box(
-                Modifier.clip(RoundedCornerShape(20.dp)).background(palette.button).clickable {
-                    vm.save(op, curAmount, curCategoryId, curAccountId, curDate, curTime, curComment) {
-                        onMessage("Сохранено")
-                        onClose()
-                    }
-                }.padding(horizontal = 18.dp, vertical = 10.dp),
-            ) { Text("Сохранить", color = palette.buttonInk, fontWeight = FontWeight.Bold, fontSize = 15.sp) }
-        }
+        EditModalHeader(
+            title = "Редактирование",
+            canSave = curAmount > 0L,
+            onCancel = onClose,
+            onSave = {
+                vm.save(op, curAmount, curCategoryId, curAccountId, curDate, curTime, curComment) {
+                    onMessage("Сохранено")
+                    onClose()
+                }
+            },
+        )
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(palette.card)) {
                 EditRow("Счёт", account?.name ?: "—") { dialog = "account" }
@@ -169,11 +170,7 @@ fun EditOperationRoute(opId: String, onClose: () -> Unit, onMessage: (String) ->
                 HorizontalDivider(color = palette.line)
                 EditRow("Время", "%02d:%02d".format(curTime.hour, curTime.minute)) { dialog = "time" }
                 HorizontalDivider(color = palette.line)
-                OutlinedTextField(
-                    curComment, { comment = it },
-                    label = { Text("Комментарий") },
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                )
+                EditRow("Комментарий", curComment.takeIf { !it.isNullOrBlank() } ?: "Добавить комментарий") { dialog = "comment" }
             }
             Column(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(18.dp)).background(palette.card)) {
                 attachments.forEach { att ->
@@ -292,6 +289,26 @@ fun EditOperationRoute(opId: String, onClose: () -> Unit, onMessage: (String) ->
                         time = LocalTime.of(state.hour, state.minute)
                         dialog = ""
                     }) { Text("Готово") }
+                },
+                dismissButton = { TextButton(onClick = { dialog = "" }) { Text("Отмена") } },
+            )
+        }
+        "comment" -> {
+            var draft by remember { mutableStateOf(curComment) }
+            AlertDialog(
+                onDismissRequest = { dialog = "" },
+                title = { Text("Комментарий") },
+                text = {
+                    OutlinedTextField(
+                        draft,
+                        { draft = it },
+                        label = { Text("Комментарий") },
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = { comment = draft; dialog = "" }) { Text("Готово") }
                 },
                 dismissButton = { TextButton(onClick = { dialog = "" }) { Text("Отмена") } },
             )

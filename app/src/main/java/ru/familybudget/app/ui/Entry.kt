@@ -58,6 +58,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -674,27 +675,29 @@ private fun CategoryGrid(
 @Composable
 private fun CategoryTile(category: Category, selected: Boolean, flashed: Boolean, dark: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val palette = LocalPalette.current
+    val catColor = PaletteColors.colorFor(category.colorIdx)
+    val tileBg = if (flashed) palette.button else catColor.copy(alpha = if (dark) 0.28f else 0.16f)
     Box(modifier) {
         Column(
             Modifier
                 .fillMaxSize()
                 .clip(RoundedCornerShape(16.dp))
-                .background(if (flashed) palette.button else tileColor(category.container, dark))
-                .then(if (selected && !flashed) Modifier.border(2.dp, palette.ink, RoundedCornerShape(16.dp)) else Modifier)
+                .background(tileBg)
+                .then(if (selected && !flashed) Modifier.border(2.dp, catColor, RoundedCornerShape(16.dp)) else Modifier)
                 .clickable(onClick = onClick)
                 .padding(horizontal = 2.dp, vertical = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
             Icon(
-                iconFor(category.icon),
-                category.name,
-                tint = if (flashed) palette.buttonInk else iconTint(category.color, dark),
-                modifier = Modifier.size(16.dp),
+                painter = painterResource(IconCatalog.resFor(category.iconKey)),
+                contentDescription = category.name,
+                tint = if (flashed) palette.buttonInk else catColor,
+                modifier = Modifier.size(17.dp),
             )
             FitLabel(
                 shortCategoryName(category.name),
-                color = if (flashed) palette.buttonInk else Color(0xFF1A1816),
+                color = if (flashed) palette.buttonInk else palette.ink,
                 modifier = Modifier.padding(horizontal = 2.dp),
             )
         }

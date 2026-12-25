@@ -302,7 +302,7 @@ fun HomeScreen(
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Glyph(category?.icon ?: "other", Color(category?.color ?: 0xFF5C564C), Color(category?.container ?: 0xFFECE7E0), 36.dp)
+                        CategoryIconBadge(category?.iconKey ?: "star", category?.colorIdx ?: 0, size = 36.dp)
                         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                             Text(category?.name ?: "Платёж", color = palette.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(Ru.dayMonth(occ.due, today), color = palette.muted, fontSize = 12.sp)
@@ -439,22 +439,15 @@ fun OperationRow(op: ru.familybudget.core.model.Operation, ledger: Ledger, today
         else -> Kopecks(op.amountKopecks).formatRub()
     }
     val color = if (op.type == OperationType.INCOME) palette.positive else palette.ink
-    val tile = if (palette.dark) darken(category?.container ?: 0xFF3A3320) else Color(category?.container ?: 0xFFECE7E0)
     Row(
         Modifier.fillMaxWidth().height(56.dp).clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier.size(40.dp).clip(RoundedCornerShape(15.dp)).background(tile),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                iconFor(category?.icon ?: if (op.type == OperationType.TRANSFER) "accounts" else "other"),
-                null,
-                tint = Color(category?.color ?: 0xFF5C564C),
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        CategoryIconBadge(
+            iconKey = category?.iconKey ?: if (op.type == OperationType.TRANSFER) "swap" else "star",
+            colorIdx = category?.colorIdx ?: 0,
+            size = 40.dp,
+        )
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(title, color = palette.ink, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(subtitle, color = palette.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -464,6 +457,27 @@ fun OperationRow(op: ru.familybudget.core.model.Operation, ledger: Ledger, today
             Text(meta, color = palette.muted, fontSize = 11.sp)
         }
     }
+}
+
+@Composable
+fun CalculatorExpressionDisplay(expr: String, modifier: Modifier = Modifier) {
+    val palette = LocalPalette.current
+    val exprFontSize = when {
+        expr.length <= 14 -> 30.sp
+        expr.length <= 22 -> 24.sp
+        expr.length <= 32 -> 19.sp
+        else -> 16.sp
+    }
+    Text(
+        text = expr,
+        color = palette.ink,
+        fontSize = exprFontSize,
+        lineHeight = (exprFontSize.value * 1.15f).sp,
+        softWrap = true,
+        maxLines = 4,
+        overflow = TextOverflow.Clip,
+        modifier = modifier,
+    )
 }
 
 private fun darken(argb: Long): Color {

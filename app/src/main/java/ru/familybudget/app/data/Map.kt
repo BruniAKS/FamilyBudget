@@ -3,6 +3,7 @@ package ru.familybudget.app.data
 import ru.familybudget.core.model.Account
 import ru.familybudget.core.model.Attachment
 import ru.familybudget.core.model.Credit
+import ru.familybudget.core.model.CapitalBucket
 import ru.familybudget.core.model.CapitalGroup
 import ru.familybudget.core.model.Category
 import ru.familybudget.core.model.CategoryGroup
@@ -46,6 +47,13 @@ fun AccountEntity.toDomain() = Account(
     iconKey = iconKey,
     colorIdx = colorIdx,
     isReserve = isReserve,
+    capitalBucket = runCatching { CapitalBucket.valueOf(capitalBucket) }.getOrElse {
+        when {
+            groupName == CapitalGroup.PROPERTY.name -> CapitalBucket.PROPERTY
+            isReserve -> CapitalBucket.RESERVE
+            else -> CapitalBucket.CASH
+        }
+    },
 )
 
 fun CategoryGroupEntity.toDomain() = CategoryGroup(
@@ -84,8 +92,8 @@ fun OperationEntity.toDomain() = Operation(
     memberId,
     LocalDate.parse(date),
     comment,
-    enumValueOf<OperationSource>(source),
-    enumValueOf<OperationStatus>(status),
+    runCatching { enumValueOf<OperationSource>(source.uppercase()) }.getOrDefault(OperationSource.MANUAL),
+    runCatching { enumValueOf<OperationStatus>(status.uppercase()) }.getOrDefault(OperationStatus.POSTED),
     fingerprint,
     altFingerprint,
     plannedOccurrenceId,
@@ -113,15 +121,15 @@ fun LocalDateTime.toEpochMillis(): Long =
 fun LimitEntity.toDomain() = CategoryLimit(categoryId, yearMonth, limitKopecks)
 
 fun PlannedEntity.toDomain() = PlannedPayment(
-    id, categoryId, amountKopecks, enumValueOf<Frequency>(frequency), accountId,
+    id, categoryId, amountKopecks, runCatching { enumValueOf<Frequency>(frequency.uppercase()) }.getOrDefault(Frequency.MONTHLY), accountId,
     LocalDate.parse(start), end?.let(LocalDate::parse), comment, autoPost, mandatory, memberId,
 )
 
 fun OccurrenceEntity.toDomain() = PlannedOccurrence(
-    id, plannedPaymentId, LocalDate.parse(due), enumValueOf<OccurrenceStatus>(status), amountKopecks, operationId,
+    id, plannedPaymentId, LocalDate.parse(due), runCatching { enumValueOf<OccurrenceStatus>(status.uppercase()) }.getOrDefault(OccurrenceStatus.PENDING), amountKopecks, operationId,
 )
 
-fun RuleEntity.toDomain() = CategoryRule(id, enumValueOf<RuleKind>(kind), pattern, categoryId)
+fun RuleEntity.toDomain() = CategoryRule(id, runCatching { enumValueOf<RuleKind>(kind.uppercase()) }.getOrDefault(RuleKind.MERCHANT), pattern, categoryId)
 
 fun ExcludedEntity.toDomain() = ExcludedAccount(bank, mask, title)
 

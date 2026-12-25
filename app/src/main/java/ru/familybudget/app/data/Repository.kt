@@ -1,5 +1,7 @@
 package ru.familybudget.app.data
 
+import ru.familybudget.core.exporting.ImportedTableRow
+
 import androidx.room.withTransaction
 import ru.familybudget.core.balance.Balances
 import ru.familybudget.core.category.Taxonomy
@@ -15,6 +17,7 @@ import ru.familybudget.core.model.CapitalGroup
 import ru.familybudget.core.model.Category
 import ru.familybudget.core.model.CategoryKind
 import ru.familybudget.core.model.Frequency
+import ru.familybudget.core.model.OccurrenceStatus
 import ru.familybudget.core.model.OperationSource
 import ru.familybudget.core.model.OperationStatus
 import ru.familybudget.core.model.OperationType
@@ -167,7 +170,7 @@ class BudgetRepository @Inject constructor(
         if (deleted && op.plannedOccurrenceId != null) {
             val occ = dao.occurrence(op.plannedOccurrenceId)
             if (occ != null) {
-                val reset = occ.copy(status = "pending", operationId = null, amountKopecks = null, updatedAt = now())
+                val reset = occ.copy(status = OccurrenceStatus.PENDING.name, operationId = null, amountKopecks = null, updatedAt = now())
                 dao.insertOccurrences(listOf(reset))
                 sync.pushOccurrence(reset)
             }
@@ -205,12 +208,14 @@ class BudgetRepository @Inject constructor(
 
     suspend fun saveAccount(
         account: Account,
-        iconKey: String = "wallet",
-        colorIdx: Int = 0,
+        iconKey: String? = null,
+        colorIdx: Int? = null,
         isReserve: Boolean? = null,
     ) {
         val hid = dao.meta()?.householdId ?: Ids.HOUSEHOLD
         val previous = dao.account(account.id)
+        val bucket = account.capitalBucket
+        val resolvedReserve = isReserve ?: (bucket != ru.familybudget.core.model.CapitalBucket.CASH)
         val entity = AccountEntity(
             id = account.id.ifBlank { Ids.new() },
             householdId = hid,
@@ -227,12 +232,20 @@ class BudgetRepository @Inject constructor(
             deleted = false,
             showOnExpenses = account.showOnExpenses,
             sort = account.sort,
-            iconKey = if (iconKey != "wallet") iconKey else account.iconKey,
-            colorIdx = if (colorIdx != 0) colorIdx else account.colorIdx,
-            isReserve = isReserve ?: account.isReserve,
+            iconKey = iconKey ?: account.iconKey,
+            colorIdx = colorIdx ?: account.colorIdx,
+            isReserve = resolvedReserve,
+            capitalBucket = bucket.name,
         )
         dao.insertAccounts(listOf(entity))
         sync.pushAccount(entity)
+    }
+
+    suspend fun archiveAccount(id: String, archived: Boolean = true) {
+        val existing = dao.account(id) ?: return
+        val updated = existing.copy(archived = archived, updatedAt = now())
+        dao.insertAccounts(listOf(updated))
+        sync.pushAccount(updated)
     }
 
     suspend fun saveCategory(category: Category) {
@@ -409,7 +422,7 @@ class BudgetRepository @Inject constructor(
 
     suspend fun confirmOccurrence(id: String, amount: Long?) {
         val occ = dao.occurrence(id) ?: return
-        if (occ.status == "posted") return
+        if (occ.status.equals(OccurrenceStatus.POSTED.name, ignoreCase = true)) return
         val planned = dao.planned(occ.plannedPaymentId) ?: return
         val category = dao.category(planned.categoryId)
         val type = if (category?.kind == CategoryKind.INCOME.name) OperationType.INCOME else OperationType.EXPENSE
@@ -435,7 +448,7 @@ class BudgetRepository @Inject constructor(
             updatedAt = now(),
             deleted = false,
         )
-        val updated = occ.copy(status = "posted", amountKopecks = value, operationId = op.id, notified = true, updatedAt = now())
+        val updated = occ.copy(status = OccurrenceStatus.POSTED.name, amountKopecks = value, operationId = op.id, notified = true, updatedAt = now())
         db.withTransaction {
             dao.insertOperation(op)
             dao.insertOccurrences(listOf(updated))
@@ -446,7 +459,7 @@ class BudgetRepository @Inject constructor(
 
     suspend fun skipOccurrence(id: String) {
         val occ = dao.occurrence(id) ?: return
-        val updated = occ.copy(status = "skipped", notified = true, updatedAt = now())
+        val updated = occ.copy(status = OccurrenceStatus.SKIPPED.name, notified = true, updatedAt = now())
         dao.insertOccurrences(listOf(updated))
         sync.pushOccurrence(updated)
     }
@@ -463,7 +476,7 @@ class BudgetRepository @Inject constructor(
             Recurrence.occurrences(start, end, freq, start, until)
                 .filter { it.toString() !in have }
                 .forEach { date ->
-                    created += OccurrenceEntity(Ids.new(), payment.id, date.toString(), "pending", null, null, false, now())
+                    created += OccurrenceEntity(Ids.new(), payment.id, date.toString(), OccurrenceStatus.PENDING.name, null, null, false, now())
                 }
         }
         if (created.isNotEmpty()) {
@@ -479,7 +492,7 @@ class BudgetRepository @Inject constructor(
         val due = mutableListOf<OccurrenceEntity>()
         for (payment in planned.values) {
             dao.occurrencesOf(payment.id).forEach { occ ->
-                if (occ.status == "pending" && occ.due <= today.toString()) due += occ
+                if (occ.status.equals(OccurrenceStatus.PENDING.name, ignoreCase = true) && occ.due <= today.toString()) due += occ
             }
         }
         due.forEach { occ ->
@@ -577,8 +590,8 @@ class BudgetRepository @Inject constructor(
                 val plannedId = line.plannedOccurrenceId
                 if (plannedId != null) {
                     val occ = dao.occurrence(plannedId)
-                    if (occ != null && occ.status != "posted") {
-                        val updated = occ.copy(status = "posted", operationId = op.id, amountKopecks = line.amountKopecks, notified = true, updatedAt = stamp)
+                    if (occ != null && !occ.status.equals(OccurrenceStatus.POSTED.name, ignoreCase = true)) {
+                        val updated = occ.copy(status = OccurrenceStatus.POSTED.name, operationId = op.id, amountKopecks = line.amountKopecks, notified = true, updatedAt = stamp)
                         dao.insertOccurrences(listOf(updated))
                         pushedOcc.add(updated)
                     }
@@ -868,6 +881,57 @@ class BudgetRepository @Inject constructor(
             acc("acc_reserve", "Резервный фонд", CapitalGroup.RESERVE, null),
             acc("acc_invest", "Инвестиции", CapitalGroup.INVESTMENTS, null),
         )
+    }
+
+
+    suspend fun importTableRows(rows: List<ImportedTableRow>): Int {
+        if (rows.isEmpty()) return 0
+        val hid = dao.meta()?.householdId ?: Ids.HOUSEHOLD
+        val stamp = now()
+        val accounts = dao.accounts().filter { !it.deleted }
+        val categories = dao.categoriesAll().filter { !it.deleted }
+        val existingOps = dao.operations().filter { !it.deleted }
+        val existingFingerprints = existingOps.mapNotNull { it.fingerprint }.toMutableSet()
+        val fallbackAcc = accounts.firstOrNull { !it.archived }?.id ?: return 0
+        var imported = 0
+        db.withTransaction {
+            for (row in rows) {
+                val accId = accounts.firstOrNull { it.name.equals(row.account, ignoreCase = true) }?.id ?: fallbackAcc
+                val counterId = if (row.counterAccount.isNotBlank()) {
+                    accounts.firstOrNull { it.name.equals(row.counterAccount, ignoreCase = true) }?.id
+                } else null
+                val catId = if (row.category.isNotBlank()) {
+                    categories.firstOrNull { it.name.equals(row.category, ignoreCase = true) }?.id
+                } else null
+                val fp = "tbl:${row.date}:${row.type.name}:${row.amountKopecks}:${accId}:${row.comment.trim()}"
+                if (fp in existingFingerprints) continue
+                existingFingerprints.add(fp)
+                val op = OperationEntity(
+                    id = Ids.new(),
+                    householdId = hid,
+                    type = row.type.name,
+                    amountKopecks = row.amountKopecks,
+                    direction = if (row.type == OperationType.TRANSFER && counterId == null) TransferDirection.OUT.name else null,
+                    categoryId = catId,
+                    accountId = accId,
+                    toAccountId = counterId,
+                    memberId = null,
+                    date = row.date.toString(),
+                    comment = row.comment,
+                    source = OperationSource.IMPORT.name,
+                    status = OperationStatus.POSTED.name,
+                    fingerprint = fp,
+                    altFingerprint = null,
+                    plannedOccurrenceId = null,
+                    recordedAt = row.date.atTime(12, 0).toEpochMillis(),
+                    updatedAt = stamp,
+                    deleted = false,
+                )
+                dao.insertOperation(op)
+                imported++
+            }
+        }
+        return imported
     }
 
     private fun now() = System.currentTimeMillis()

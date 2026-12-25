@@ -66,13 +66,13 @@ object Routes {
     const val IMPORT = "import"
     const val REVIEW = "review"
     const val ACCOUNTS = "accounts"
-    const val CATEGORIES = "categories"
+    const val CATEGORIES = "categories?kind={kind}"
     const val REPORTS_HUB = "reports?kind={kind}"
     const val APP_SETTINGS = "app_settings"
     const val BACKUPS = "backups"
     const val AUTOPAY = "autopay"
     const val AUTOPAY_EDIT = "autopay/edit?id={id}"
-    const val CHARTS = "charts"
+    const val CHARTS = "charts?mode={mode}"
     const val CREDIT_EDIT = "credit/edit?id={id}"
     const val STYLE = "style"
     const val EDIT_OP = "edit_op/{opId}"
@@ -126,14 +126,14 @@ fun BudgetRoot(openOccurrence: String?) {
                 )
             }
             composable(Routes.SETTINGS) {
-                SettingsRoute(
+                AccountingParamsRoute(
                     onBack = { nav.popBackStack() },
-                    onImport = { nav.navigate(Routes.IMPORT) },
-                    onPlanned = { nav.navigate(Routes.PLANNED) },
                     onAccounts = { nav.navigate(Routes.ACCOUNTS) },
-                    onCategories = { nav.navigate(Routes.CATEGORIES) },
-                    onReview = { nav.navigate(Routes.REVIEW) },
-                    onMessage = message,
+                    onExpenseCategories = { nav.navigate("categories?kind=EXPENSE") },
+                    onIncomeCategories = { nav.navigate("categories?kind=INCOME") },
+                    onAutopay = { nav.navigate(Routes.AUTOPAY) },
+                    onImportBank = { nav.navigate(Routes.IMPORT) },
+                    onCharts = { mode -> nav.navigate("charts?mode=$mode") },
                 )
             }
             composable(
@@ -163,7 +163,14 @@ fun BudgetRoot(openOccurrence: String?) {
             composable(Routes.IMPORT) { ImportRoute({ nav.popBackStack() }, message) }
             composable(Routes.REVIEW) { ReviewRoute { nav.popBackStack() } }
             composable(Routes.ACCOUNTS) { AccountsRoute { nav.popBackStack() } }
-            composable(Routes.CATEGORIES) { CategoriesManagerRoute { nav.popBackStack() } }
+            composable(
+                Routes.CATEGORIES,
+                arguments = listOf(navArgument("kind") { type = NavType.StringType; defaultValue = "EXPENSE" }),
+            ) { entry ->
+                val kind = runCatching { ru.familybudget.core.model.CategoryKind.valueOf(entry.arguments?.getString("kind").orEmpty()) }
+                    .getOrDefault(ru.familybudget.core.model.CategoryKind.EXPENSE)
+                CategoriesManagerRoute(kind) { nav.popBackStack() }
+            }
             composable(
                 Routes.REPORTS_HUB,
                 arguments = listOf(navArgument("kind") { type = NavType.StringType; defaultValue = "EXPENSE" }),
@@ -172,7 +179,7 @@ fun BudgetRoot(openOccurrence: String?) {
                     .getOrDefault(ru.familybudget.core.model.OperationType.EXPENSE)
                 ReportsHubRoute(kind) { nav.popBackStack() }
             }
-            composable(Routes.APP_SETTINGS) { AppSettingsRoute({ nav.popBackStack() }, { nav.navigate(Routes.CATEGORIES) }, { nav.navigate(Routes.STYLE) }) }
+            composable(Routes.APP_SETTINGS) { NewSettingsRoute { nav.popBackStack() } }
             composable(Routes.STYLE) { StyleRoute { nav.popBackStack() } }
             composable(
                 Routes.EDIT_OP,
@@ -192,7 +199,12 @@ fun BudgetRoot(openOccurrence: String?) {
             ) { entry ->
                 AutopayEditRoute(entry.arguments?.getString("id")?.takeIf { it.isNotBlank() }) { nav.popBackStack() }
             }
-            composable(Routes.CHARTS) { ChartsRoute { nav.popBackStack() } }
+            composable(
+                Routes.CHARTS,
+                arguments = listOf(navArgument("mode") { type = NavType.IntType; defaultValue = 0 }),
+            ) { entry ->
+                ChartsRoute(entry.arguments?.getInt("mode") ?: 0) { nav.popBackStack() }
+            }
             composable(
                 Routes.CREDIT_EDIT,
                 arguments = listOf(navArgument("id") { type = NavType.StringType; nullable = true; defaultValue = null }),
@@ -238,7 +250,7 @@ private fun MainPager(
             1 -> MoneyTabRoute(ru.familybudget.core.model.OperationType.INCOME, { onReports(ru.familybudget.core.model.OperationType.INCOME) }, onOpen, onMessage)
             2 -> AccountsTabRoute(onMessage)
             3 -> CapitalRoute(onAccounts = { onPage(2) }, onCredit = onCredit)
-            else -> MenuRoute(onSettings, onAppSettings, onBackups, onAutopay, onCharts, onCategories, onStyle)
+            else -> MenuRoute(onSettings = onAppSettings, onAccountingParams = onSettings, onBackups = onBackups)
         }
     }
 }

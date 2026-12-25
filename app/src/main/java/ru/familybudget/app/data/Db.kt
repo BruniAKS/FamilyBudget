@@ -52,6 +52,7 @@ data class AccountEntity(
     val iconKey: String = "wallet",
     val colorIdx: Int = 0,
     val isReserve: Boolean = false,
+    val capitalBucket: String = "CASH",
 )
 
 @Entity(tableName = "category_groups")
@@ -356,7 +357,7 @@ interface BudgetDao {
     @Query("SELECT * FROM occurrences WHERE plannedPaymentId = :id")
     suspend fun occurrencesOf(id: String): List<OccurrenceEntity>
 
-    @Query("DELETE FROM occurrences WHERE plannedPaymentId = :id AND status = 'pending'")
+    @Query("DELETE FROM occurrences WHERE plannedPaymentId = :id AND LOWER(status) = 'pending'")
     suspend fun deletePending(id: String)
 
     @Query("DELETE FROM snapshot_lines WHERE snapshotId = :id")
@@ -525,7 +526,7 @@ interface BudgetDao {
         CreditEntity::class,
         AttachmentEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -574,6 +575,140 @@ abstract class AppDatabase : RoomDatabase() {
         val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 MIGRATION_3_4_SQL.forEach { db.execSQL(it) }
+            }
+        }
+
+        val MIGRATION_4_5_SQL: List<String> = listOf(
+            "ALTER TABLE accounts ADD COLUMN capitalBucket TEXT NOT NULL DEFAULT 'CASH'",
+            "UPDATE accounts SET capitalBucket = 'PROPERTY', isReserve = 1 WHERE groupName = 'PROPERTY'",
+            "UPDATE accounts SET capitalBucket = 'RESERVE', isReserve = 1 WHERE groupName != 'PROPERTY' AND (isReserve = 1 OR groupName IN ('RESERVE', 'INVESTMENTS'))",
+            "UPDATE accounts SET capitalBucket = 'CASH', isReserve = 0 WHERE capitalBucket NOT IN ('PROPERTY', 'RESERVE')",
+        )
+
+        private val KNOWN_CATEGORY_VISUALS: Map<String, Pair<String, Int>> = mapOf(
+            "cat_food" to ("cart" to 0),
+            "cat_home" to ("home" to 2),
+            "cat_telecom" to ("phone" to 4),
+            "cat_auto" to ("car" to 1),
+            "cat_kids" to ("child" to 6),
+            "cat_health" to ("medkit" to 3),
+            "cat_pets" to ("paw" to 5),
+            "cat_credit" to ("percent" to 7),
+            "cat_tax" to ("receipt" to 1),
+            "cat_travel" to ("beach" to 3),
+            "cat_fun" to ("movie" to 6),
+            "cat_hobby" to ("palette" to 5),
+            "cat_gifts" to ("gift" to 6),
+            "cat_clothes" to ("shirt" to 4),
+            "cat_unplanned" to ("bolt" to 7),
+            "cat_work" to ("briefcase" to 2),
+            "cat_other" to ("grid" to 0),
+            "cat_salary" to ("salary" to 2),
+            "cat_bonus" to ("bonus" to 1),
+            "cat_invest_withdraw" to ("chart_up" to 3),
+            "cat_savings" to ("piggy" to 4),
+            "cat_refund" to ("refund" to 5),
+            "cat_business" to ("business" to 4),
+            "cat_gift_income" to ("gift" to 6),
+            "cat_credit_income" to ("percent" to 7),
+            "cat_interest" to ("dividend" to 3),
+            "cat_other_income" to ("transfer_in" to 0),
+        )
+
+        fun resolveCategoryVisual(
+            id: String,
+            name: String,
+            legacyIcon: String,
+            currentIconKey: String,
+            currentColorIdx: Int,
+        ): Pair<String, Int> {
+            val needsIcon = currentIconKey.isBlank() || currentIconKey == "star"
+            val needsColor = currentColorIdx == 0
+            if (!needsIcon && !needsColor) return currentIconKey to currentColorIdx
+
+            val known = KNOWN_CATEGORY_VISUALS[id]
+            val n = name.lowercase()
+            val l = legacyIcon.lowercase()
+            val inferredIcon = known?.first ?: when {
+                "продукт" in n || "питан" in n || "еда" in n || l == "food" -> "cart"
+                "кафе" in n || "ресторан" in n || "кофе" in n -> "restaurant"
+                "жиль" in n || "жкх" in n || "дом" in n || "кварт" in n || "аренд" in n || l == "home" -> "home"
+                "ремонт" in n -> "wrench"
+                "связ" in n || "телефон" in n || "интернет" in n || l == "phone" -> "phone"
+                "авто" in n || "бензин" in n || "азс" in n || "транспорт" in n || l == "car" -> "car"
+                "такси" in n -> "taxi"
+                "дет" in n || "школ" in n || "сад" in n || l == "child" -> "child"
+                "здоров" in n || "аптек" in n || "врач" in n || "мед" in n || l == "health" -> "medkit"
+                "животн" in n || "питом" in n || "кот" in n || "собак" in n || l == "pets" -> "paw"
+                "кредит" in n || "ипотек" in n || "займ" in n || "долг" in n || l == "credit" || l == "loan" -> "percent"
+                "налог" in n || "штраф" in n || "помощ" in n || l == "tax" -> "receipt"
+                "отдых" in n || "отпуск" in n || "путеш" in n || "отел" in n || l == "travel" -> "beach"
+                "развлеч" in n || "кино" in n || "театр" in n || l == "fun" -> "movie"
+                "хобби" in n || "спорт" in n || "фитнес" in n || l == "hobby" -> "palette"
+                "подар" in n || "цвет" in n || l == "gift" -> "gift"
+                "одежд" in n || "обув" in n || "покуп" in n || l == "clothes" -> "shirt"
+                "внеплан" in n || l == "alert" -> "bolt"
+                "работ" in n || "офис" in n || l == "work" -> "briefcase"
+                "зарплат" in n || "оклад" in n || l == "salary" -> "salary"
+                "прем" in n || "бонус" in n || l == "bonus" -> "bonus"
+                "инвест" in n || "брокер" in n || "акц" in n || l == "invest" -> "chart_up"
+                "сбереж" in n || "вклад" in n || "депозит" in n || l == "savings" -> "piggy"
+                "возврат" in n || "кэшбэк" in n || "кешбэк" in n || l == "refund" -> "refund"
+                "бизнес" in n || l == "business" -> "business"
+                "процент" in n || "дивиденд" in n || l == "interest" -> "dividend"
+                "проч" in n || "разн" in n || l == "other" -> "grid"
+                l == "income" -> "transfer_in"
+                else -> "tag"
+            }
+            val inferredColor = known?.second ?: ((name.trim().lowercase().hashCode() and 0x7fffffff) % 8)
+            return (if (needsIcon) inferredIcon else currentIconKey) to (if (needsColor) inferredColor else currentColorIdx)
+        }
+
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_4_5_SQL.forEach { db.execSQL(it) }
+                val updates = mutableListOf<Triple<String, String, Int>>()
+                db.query("SELECT id, name, icon, iconKey, colorIdx FROM categories").use { c ->
+                    while (c.moveToNext()) {
+                        val id = c.getString(0)
+                        val name = c.getString(1) ?: ""
+                        val legacyIcon = c.getString(2) ?: ""
+                        val curIcon = c.getString(3) ?: "star"
+                        val curColor = c.getInt(4)
+                        val (newIcon, newColor) = resolveCategoryVisual(id, name, legacyIcon, curIcon, curColor)
+                        if (newIcon != curIcon || newColor != curColor) {
+                            updates += Triple(id, newIcon, newColor)
+                        }
+                    }
+                }
+                updates.forEach { (id, newIcon, newColor) ->
+                    db.execSQL(
+                        "UPDATE categories SET iconKey = ?, colorIdx = ? WHERE id = ?",
+                        arrayOf<Any>(newIcon, newColor, id),
+                    )
+                }
+                val groupUpdates = mutableListOf<Triple<String, String, Int>>()
+                db.query("SELECT id, name, iconKey, colorIdx FROM category_groups").use { c ->
+                    while (c.moveToNext()) {
+                        val id = c.getString(0)
+                        val name = c.getString(1) ?: ""
+                        val curIcon = c.getString(2) ?: "folder"
+                        val curColor = c.getInt(3)
+                        if (curIcon.isBlank() || curIcon == "star" || curColor == 0) {
+                            val (newIcon, newColor) = resolveCategoryVisual(id, name, "", if (curIcon == "folder") "folder" else curIcon, curColor)
+                            val finalIcon = if (curIcon.isBlank() || curIcon == "star") "folder" else newIcon
+                            if (finalIcon != curIcon || newColor != curColor) {
+                                groupUpdates += Triple(id, finalIcon, newColor)
+                            }
+                        }
+                    }
+                }
+                groupUpdates.forEach { (id, newIcon, newColor) ->
+                    db.execSQL(
+                        "UPDATE category_groups SET iconKey = ?, colorIdx = ? WHERE id = ?",
+                        arrayOf<Any>(newIcon, newColor, id),
+                    )
+                }
             }
         }
     }

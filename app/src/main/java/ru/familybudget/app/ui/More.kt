@@ -32,7 +32,10 @@ import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -85,7 +88,12 @@ import ru.familybudget.core.importing.ImportPipeline
 import ru.familybudget.core.importing.OccurrenceRef
 import ru.familybudget.core.importing.ParsedStatement
 import ru.familybudget.core.importing.StatementParsers
+import ru.familybudget.core.exporting.CsvExport
+import ru.familybudget.core.exporting.ExportRow
+import ru.familybudget.core.model.Account
+import ru.familybudget.core.model.CapitalBucket
 import ru.familybudget.core.model.CapitalGroup
+import java.time.YearMonth
 import ru.familybudget.core.model.Category
 import ru.familybudget.core.model.CategoryKind
 import ru.familybudget.core.model.Frequency
@@ -115,7 +123,26 @@ class MoreViewModel @Inject constructor(
     val ledger = session.ledger
     val theme = settings.theme
     val folder = settings.folder
+    val fontScale = settings.fontScale
     fun setTheme(mode: ThemeMode) = viewModelScope.launch { settings.setTheme(mode) }
+    fun setFontScale(value: Float) = viewModelScope.launch { settings.setFontScale(value) }
+    fun exportCsv(month: YearMonth, onMessage: (String) -> Unit) = viewModelScope.launch {
+        val l = ledger.value
+        val from = month.atDay(1)
+        val to = month.atEndOfMonth()
+        val rows = l.operations.filter { !it.date.isBefore(from) && !it.date.isAfter(to) }.map { op ->
+            val signed = if (op.type == OperationType.EXPENSE) -op.amountKopecks else op.amountKopecks
+            ExportRow(
+                op.date, op.type, signed, "RUB",
+                l.categories.firstOrNull { it.id == op.categoryId }?.name.orEmpty(),
+                l.accounts.firstOrNull { it.id == op.accountId }?.name.orEmpty(),
+                "", "", op.comment, "проведена", "вручную",
+            )
+        }
+        runCatching { yandex.upload("budget_$month.csv", CsvExport.render(rows).toByteArray()) }
+            .onSuccess { onMessage("CSV загружен на Диск: $it") }
+            .onFailure { onMessage(it.message ?: "Не удалось выгрузить CSV") }
+    }
     fun renameBudget(name: String) = viewModelScope.launch { repository.renameHousehold(name) }
     fun renameMe(name: String) = viewModelScope.launch {
         val id = ledger.value.members.firstOrNull()?.id ?: return@launch
@@ -138,6 +165,7 @@ class MoreViewModel @Inject constructor(
     fun email() = sync.signedInEmail()
     fun invite(email: String) = sync.invite(email)
     fun saveAccount(account: ru.familybudget.core.model.Account) = viewModelScope.launch { repository.saveAccount(account) }
+    fun archiveAccount(id: String) = viewModelScope.launch { repository.archiveAccount(id, true) }
     fun saveCategory(category: Category) = viewModelScope.launch { repository.saveCategory(category) }
     fun savePlanned(payment: PlannedPayment) = viewModelScope.launch { repository.savePlanned(payment) }
     fun deletePlanned(id: String) = viewModelScope.launch { repository.deletePlanned(id) }
@@ -185,11 +213,10 @@ fun SettingsRoute(
 ) {
     val vm: MoreViewModel = hiltViewModel()
     val ledger by vm.ledger.collectAsState()
-    val theme by vm.theme.collectAsState(ThemeMode.SYSTEM)
+    val scale by vm.fontScale.collectAsState(1f)
     val folder by vm.folder.collectAsState("/Finance")
     val palette = LocalPalette.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var budget by remember(ledger.householdName) { mutableStateOf(ledger.householdName) }
     var me by remember(ledger.members.firstOrNull()?.displayName) { mutableStateOf(ledger.members.firstOrNull()?.displayName ?: "") }
     var client by remember { mutableStateOf("") }
@@ -216,68 +243,87 @@ fun SettingsRoute(
     Column(Modifier.fillMaxSize().background(palette.page).verticalScroll(rememberScrollState()).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Назад", tint = palette.ink, modifier = Modifier.clickable(onClick = onBack))
-            Text("Настройки", color = palette.ink, fontSize = 22.sp, modifier = Modifier.padding(start = 12.dp))
+            Text("Настройки", color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp))
         }
-        Column(Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(24.dp)).background(palette.card).padding(16.dp)) {
-            Text(budget.ifBlank { "Семейный бюджет" }, color = palette.ink, fontSize = 18.sp)
-            Text(if (ledger.members.size > 1) "Совместный бюджет" else "Личный бюджет", color = palette.muted, fontSize = 13.sp)
-        }
-        Text("Оформление", color = palette.muted, modifier = Modifier.padding(top = 18.dp, bottom = 8.dp))
-        ThemeRow("Светлая", "Тёплый светлый фон", Icons.Outlined.LightMode, theme == ThemeMode.LIGHT) { vm.setTheme(ThemeMode.LIGHT) }
-        ThemeRow("Тёмная", "Тёмный фон, те же акценты", Icons.Outlined.DarkMode, theme == ThemeMode.DARK) { vm.setTheme(ThemeMode.DARK) }
-        ThemeRow("Как в системе", "Подстроится под тему телефона", Icons.Outlined.PhoneAndroid, theme == ThemeMode.SYSTEM) { vm.setTheme(ThemeMode.SYSTEM) }
-        Text("Профиль", color = palette.muted, modifier = Modifier.padding(top = 18.dp, bottom = 8.dp))
-        OutlinedTextField(budget, { budget = it }, label = { Text("Название бюджета") }, modifier = Modifier.fillMaxWidth())
-        TextButton(onClick = { vm.renameBudget(budget) }) { Text("Сохранить название") }
-        OutlinedTextField(me, { me = it }, label = { Text("Ваше имя") }, modifier = Modifier.fillMaxWidth())
-        TextButton(onClick = { vm.renameMe(me) }) { Text("Сохранить имя") }
-        Text("Данные", color = palette.muted, modifier = Modifier.padding(top = 8.dp, bottom = 8.dp))
-        SettingsLink("Импорт выписки", "Т-Банк и ВТБ") { onImport() }
-        SettingsLink("Плановые платежи", "Повтор и напоминания") { onPlanned() }
-        SettingsLink("Счета", "Резерв, карты, недвижимость") { onAccounts() }
-        SettingsLink("Категории", "Можно менять названия") { onCategories() }
-        SettingsLink("На разбор", ledger.operations.count { it.status == OperationStatus.REVIEW }.toString()) { onReview() }
-        Text("Яндекс Диск", color = palette.muted, modifier = Modifier.padding(top = 18.dp, bottom = 8.dp))
-        OutlinedTextField(folder, { vm.setFolder(it) }, label = { Text("Папка, по умолчанию /Finance") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(client, { client = it }, label = { Text("Client ID") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-        OutlinedTextField(secret, { secret = it }, label = { Text("Client secret, если есть") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-        TextButton(onClick = { vm.saveYandex(client, secret) }) { Text("Сохранить ключи") }
-        TextButton(onClick = {
-            vm.saveYandex(client, secret)
-            if (client.isBlank()) onMessage("Сначала укажите Client ID")
-            else context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(vm.authUrl(client))))
-        }) { Text("Получить код в браузере") }
-        OutlinedTextField(code, { code = it }, label = { Text("Код подтверждения") }, modifier = Modifier.fillMaxWidth())
-        TextButton(onClick = { vm.exchange(code, onMessage); connected = true }) { Text(if (connected) "Токен есть, обновить" else "Подключить Диск") }
-        Text("Синхронизация", color = palette.muted, modifier = Modifier.padding(top = 18.dp, bottom = 8.dp))
-        if (!BuildConfig.FIREBASE_ENABLED) {
-            Text("Локальный режим: приложение работает на этом телефоне. Чтобы включить Google и Firestore, добавьте google-services.json и пересоберите.", color = palette.muted, fontSize = 13.sp)
-        } else {
-            val email = vm.email()
-            if (email == null) {
-                PrimaryButton("Войти через Google") {
-                    val id = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-                    if (id == 0) {
-                        onMessage("В google-services.json нет web client id")
-                    } else {
-                        val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
-                            .requestIdToken(context.getString(id))
-                            .requestEmail()
-                            .build()
-                        launcher.launch(GoogleSignIn.getClient(context, gso).signInIntent)
-                    }
-                }
-            } else {
-                Text("Вход выполнен: $email", color = palette.ink)
-                TextButton(onClick = { vm.signOut(); onMessage("Вы вышли") }) { Text("Выйти") }
-                if (ledger.members.size > 1 || email.isNotBlank()) {
-                    OutlinedTextField(invite, { invite = it }, label = { Text("Почта участника") }, modifier = Modifier.fillMaxWidth())
-                    TextButton(onClick = { vm.invite(invite); onMessage("Приглашение записано") }) { Text("Пригласить") }
-                    Text("Пока в бюджете один человек, поля «кто платил» скрыты. Они появятся, когда участник примет приглашение.", color = palette.muted, fontSize = 12.sp)
+
+        // Блок 1: Размер шрифта (перенесён из «Параметров учёта»)
+        Text("Размер шрифта", color = palette.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 18.dp, bottom = 6.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(palette.card).padding(14.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0.9f to "Мелкий", 1f to "Обычный", 1.15f to "Крупный", 1.3f to "Очень").forEach { (value, label) ->
+                    Text(
+                        label,
+                        color = if (scale == value) palette.buttonInk else palette.ink,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (scale == value) palette.button else palette.page)
+                            .clickable { vm.setFontScale(value) }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        fontSize = 12.sp,
+                    )
                 }
             }
         }
-        Text("Тема переключается вручную или следует за настройкой системы Android.", color = palette.muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 16.dp))
+
+        // Блок 2: Профиль
+        Text("Профиль", color = palette.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 18.dp, bottom = 6.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(palette.card).padding(14.dp)) {
+            Text(budget.ifBlank { "Семейный бюджет" }, color = palette.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text(if (ledger.members.size > 1) "Совместный бюджет" else "Личный бюджет", color = palette.muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 10.dp))
+            OutlinedTextField(budget, { budget = it }, label = { Text("Название бюджета") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            TextButton(onClick = { vm.renameBudget(budget); onMessage("Название сохранено") }) { Text("Сохранить название") }
+            OutlinedTextField(me, { me = it }, label = { Text("Ваше имя") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            TextButton(onClick = { vm.renameMe(me); onMessage("Имя сохранено") }) { Text("Сохранить имя") }
+        }
+
+        // Блок 3: Данные и экспорт (без дублей Категорий, Стиля, Счетов и Автоплатежей)
+        Text("Данные и экспорт", color = palette.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 18.dp, bottom = 6.dp))
+        SettingsLink("Экспорт CSV на Яндекс Диск", "За ${Ru.monthTitle(YearMonth.now())}") { vm.exportCsv(YearMonth.now(), onMessage) }
+        SettingsLink("Импорт выписки", "Т-Банк и ВТБ") { onImport() }
+        SettingsLink("Операции на разбор", "${ledger.operations.count { it.status == OperationStatus.REVIEW }} шт.") { onReview() }
+
+        // Блок 4: Яндекс Диск
+        Text("Яндекс Диск", color = palette.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 18.dp, bottom = 6.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(palette.card).padding(14.dp)) {
+            OutlinedTextField(folder, { vm.setFolder(it) }, label = { Text("Папка, по умолчанию /Finance") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(client, { client = it }, label = { Text("Client ID") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true)
+            OutlinedTextField(secret, { secret = it }, label = { Text("Client secret, если есть") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true)
+            TextButton(onClick = { vm.saveYandex(client, secret); onMessage("Ключи сохранены") }) { Text("Сохранить ключи") }
+            TextButton(onClick = {
+                vm.saveYandex(client, secret)
+                if (client.isBlank()) onMessage("Сначала укажите Client ID")
+                else context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(vm.authUrl(client))))
+            }) { Text("Получить код в браузере") }
+            OutlinedTextField(code, { code = it }, label = { Text("Код подтверждения") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            TextButton(onClick = { vm.exchange(code, onMessage); connected = true }) { Text(if (connected) "Токен есть, обновить" else "Подключить Диск") }
+        }
+
+        // Блок 5: Синхронизация
+        Text("Синхронизация", color = palette.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 18.dp, bottom = 6.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(palette.card).padding(14.dp)) {
+            if (!BuildConfig.FIREBASE_ENABLED) {
+                Text("Локальный режим: приложение работает на этом телефоне. Чтобы включить Google и Firestore, добавьте google-services.json и пересоберите.", color = palette.muted, fontSize = 13.sp)
+            } else {
+                val email = vm.email()
+                if (email == null) {
+                    PrimaryButton("Войти через Google") {
+                        val id = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+                        if (id == 0) {
+                            onMessage("Не найден web client id")
+                        } else {
+                            val opts = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN).requestIdToken(context.getString(id)).requestEmail().build()
+                            launcher.launch(GoogleSignIn.getClient(context, opts).signInIntent)
+                        }
+                    }
+                } else {
+                    Text("Аккаунт: $email", color = palette.ink)
+                    OutlinedTextField(invite, { invite = it }, label = { Text("Email второго участника") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true)
+                    TextButton(onClick = { vm.invite(invite); onMessage("Приглашение сохранено") }) { Text("Пригласить") }
+                    TextButton(onClick = { vm.signOut(); onMessage("Вышли из аккаунта") }) { Text("Выйти") }
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
     }
 }
 
@@ -421,10 +467,11 @@ private fun RevealOperation(
                 .clickable { if (open) open = false else onOpen() },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val bg = if (palette.dark) Color(category?.container ?: 0xFF333333).copy(alpha = 0.55f) else Color(category?.container ?: 0xFFECE7E0)
-            Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(bg), contentAlignment = Alignment.Center) {
-                Icon(iconFor(category?.icon ?: "other"), null, tint = Color(category?.color ?: 0xFF5C564C), modifier = Modifier.size(18.dp))
-            }
+            CategoryIconBadge(
+                iconKey = category?.iconKey ?: if (op.type == OperationType.TRANSFER) "swap" else "star",
+                colorIdx = category?.colorIdx ?: 0,
+                size = 40.dp,
+            )
             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                 Text(category?.name ?: "Операция", color = palette.ink, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1)
                 Text(account?.name ?: "", color = palette.muted, fontSize = 12.sp, maxLines = 1)
@@ -595,47 +642,197 @@ private fun ReviewDialog(
 fun AccountsRoute(onBack: () -> Unit) {
     val vm: MoreViewModel = hiltViewModel()
     val ledger by vm.ledger.collectAsState()
-    var edit by remember { mutableStateOf<ru.familybudget.core.model.Account?>(null) }
-    var creating by remember { mutableStateOf(false) }
-    SimplePage("Счета", onBack) {
-        Text("Квартира не заведена специально. Нежилое помещение добавляется вручную, оценка — раз в квартал.", color = LocalPalette.current.muted, fontSize = 13.sp)
-        ledger.accounts.forEach { account ->
-            SettingsLink(account.name, "${groupLabel(account.group)}${account.mask?.let { " · *$it" } ?: ""}") { edit = account }
-        }
-        PrimaryButton("Добавить счёт") { creating = true }
-    }
-    val target = if (creating) ru.familybudget.core.model.Account("", "", CapitalGroup.ACCOUNTS, null, null, "RUB", 0, Ru.earliestDay(), null, false) else edit
-    if (target != null) AccountDialog(target, onDismiss = { edit = null; creating = false }) { vm.saveAccount(it); edit = null; creating = false }
+    AccountsListBody(
+        ledger = ledger,
+        onBack = onBack,
+        onSave = { vm.saveAccount(it) },
+        onArchive = { vm.archiveAccount(it) },
+    )
 }
 
 @Composable
-private fun AccountDialog(source: ru.familybudget.core.model.Account, onDismiss: () -> Unit, onSave: (ru.familybudget.core.model.Account) -> Unit) {
-    var name by remember(source.id) { mutableStateOf(source.name) }
-    var group by remember(source.id) { mutableStateOf(source.group) }
-    var bank by remember(source.id) { mutableStateOf(source.bank.orEmpty()) }
-    var mask by remember(source.id) { mutableStateOf(source.mask.orEmpty()) }
-    var opening by remember(source.id) { mutableStateOf((source.openingBalanceKopecks / 100).toString()) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (source.id.isBlank()) "Новый счёт" else "Счёт") },
-        text = {
-            Column {
-                OutlinedTextField(name, { name = it }, label = { Text("Название") })
-                CapitalGroup.entries.forEach { item ->
-                    Text(groupLabel(item), modifier = Modifier.clickable { group = item }.padding(vertical = 3.dp), color = if (group == item) LocalPalette.current.incomeFg else LocalPalette.current.ink)
-                }
-                OutlinedTextField(bank, { bank = it }, label = { Text("Банк: tbank, vtb или пусто") })
-                OutlinedTextField(mask, { mask = it }, label = { Text("Последние 4 цифры") })
-                OutlinedTextField(opening, { opening = it }, label = { Text("Начальный остаток, ₽") })
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                onSave(source.copy(name = name, group = group, bank = bank.ifBlank { null }, mask = mask.ifBlank { null }, openingBalanceKopecks = parseAmount(opening).value))
-            }) { Text("Сохранить") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+fun AccountsListBody(
+    ledger: Ledger,
+    onBack: () -> Unit,
+    onSave: (ru.familybudget.core.model.Account) -> Unit,
+    onArchive: (String) -> Unit,
+) {
+    val palette = LocalPalette.current
+    var edit by remember { mutableStateOf<ru.familybudget.core.model.Account?>(null) }
+    var creating by remember { mutableStateOf(false) }
+    val active = ledger.accounts.filter { !it.archived }
+    SimplePage("Счета", onBack) {
+        AccountSection(
+            title = "Резервный фонд",
+            accounts = active.filter { it.capitalBucket == CapitalBucket.RESERVE },
+        ) { edit = it }
+        AccountSection(
+            title = "Денежные средства",
+            accounts = active.filter { it.capitalBucket == CapitalBucket.CASH },
+        ) { edit = it }
+        AccountSection(
+            title = "Недвижимость",
+            accounts = active.filter { it.capitalBucket == CapitalBucket.PROPERTY },
+        ) { edit = it }
+        Spacer(Modifier.height(16.dp))
+        PrimaryButton("Добавить счёт") { creating = true }
+        Spacer(Modifier.height(96.dp))
+    }
+    val target = if (creating) ru.familybudget.core.model.Account("", "", CapitalGroup.ACCOUNTS, null, null, "RUB", 0, Ru.earliestDay(), null, false) else edit
+    if (target != null) {
+        MoreAccountDialog(
+            source = target,
+            onDismiss = { edit = null; creating = false },
+            onSave = {
+                onSave(it)
+                edit = null
+                creating = false
+            },
+            onArchive = if (target.id.isNotBlank()) ({
+                onArchive(target.id)
+                edit = null
+                creating = false
+            }) else null,
+        )
+    }
+}
+
+@Composable
+fun AccountsListPreview() {
+    AccountsListBody(
+        ledger = previewLedger(),
+        onBack = {},
+        onSave = {},
+        onArchive = {},
     )
+}
+
+@Composable
+private fun AccountSection(
+    title: String,
+    accounts: List<ru.familybudget.core.model.Account>,
+    onClick: (ru.familybudget.core.model.Account) -> Unit,
+) {
+    val palette = LocalPalette.current
+    Text(
+        title,
+        color = palette.muted,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(top = 18.dp, bottom = 6.dp),
+    )
+    if (accounts.isEmpty()) {
+        Text("Нет счетов в этом разделе", color = palette.muted, fontSize = 13.sp)
+        return
+    }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(palette.card)) {
+        accounts.forEach { account ->
+            Row(
+                Modifier.fillMaxWidth().clickable { onClick(account) }.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CategoryIconBadge(iconKey = account.iconKey, colorIdx = account.colorIdx, size = 34.dp)
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text(account.name, color = palette.ink, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(accountSubtitle(account), color = palette.muted, fontSize = 12.sp, maxLines = 1)
+                }
+                Text("›", color = palette.muted, fontSize = 20.sp)
+            }
+        }
+    }
+}
+
+private fun accountSubtitle(account: ru.familybudget.core.model.Account): String {
+    val bank = account.bank?.trim().orEmpty()
+    val mask = account.mask?.trim().orEmpty()
+    if (bank.isNotBlank() || mask.isNotBlank()) {
+        return listOfNotNull(
+            bank.takeIf { it.isNotBlank() },
+            mask.takeIf { it.isNotBlank() }?.let { "*$it" },
+        ).joinToString(" · ")
+    }
+    return if (account.showOnExpenses) "на экране Расходы" else "актив"
+}
+
+@Composable
+private fun MoreAccountDialog(
+    source: ru.familybudget.core.model.Account,
+    onDismiss: () -> Unit,
+    onSave: (ru.familybudget.core.model.Account) -> Unit,
+    onArchive: (() -> Unit)? = null,
+) {
+    val palette = LocalPalette.current
+    var name by remember { mutableStateOf(source.name) }
+    var bank by remember { mutableStateOf(source.bank.orEmpty()) }
+    var opening by remember { mutableStateOf((source.openingBalanceKopecks / 100).toString()) }
+    var archived by remember { mutableStateOf(source.archived) }
+    var bucket by remember { mutableStateOf(source.capitalBucket) }
+    var iconKey by remember { mutableStateOf(source.iconKey) }
+    var colorIdx by remember { mutableStateOf(source.colorIdx) }
+    var pickIcon by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    FullScreenEditDialog(
+        title = if (source.id.isBlank()) "Новый счёт / актив" else "Счёт / актив",
+        canSave = name.isNotBlank(),
+        onDismiss = onDismiss,
+        onSave = {
+            val kopecks = (opening.toLongOrNull() ?: 0L) * 100
+            val group = when (bucket) {
+                CapitalBucket.PROPERTY -> CapitalGroup.PROPERTY
+                CapitalBucket.RESERVE -> if (source.group == CapitalGroup.INVESTMENTS) CapitalGroup.INVESTMENTS else CapitalGroup.RESERVE
+                CapitalBucket.CASH -> if (source.group == CapitalGroup.CASH) CapitalGroup.CASH else CapitalGroup.ACCOUNTS
+            }
+            onSave(source.copy(name = name.trim().ifBlank { "Счёт" }, group = group, bank = bank.ifBlank { null }, openingBalanceKopecks = kopecks, archived = archived, iconKey = iconKey, colorIdx = colorIdx, isReserve = bucket != CapitalBucket.CASH, capitalBucket = bucket))
+        },
+        onDelete = if (source.id.isNotBlank() && onArchive != null) {
+            { confirmDelete = true }
+        } else {
+            null
+        },
+    ) {
+        OutlinedTextField(name, { name = it }, label = { Text("Название") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(10.dp))
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(palette.card).clickable { pickIcon = true }.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CategoryIconBadge(iconKey, colorIdx, size = 34.dp)
+            Text("Иконка и цвет", color = palette.ink, modifier = Modifier.padding(start = 10.dp))
+        }
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(bank, { bank = it }, label = { Text("Банк") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(opening, { opening = it.filter { ch -> ch.isDigit() || ch == '-' } }, label = { Text("Начальный остаток, ₽") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        CapitalBucketSelector(selected = bucket, onSelect = { bucket = it })
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+            Checkbox(archived, { archived = it })
+            Text("В архиве", color = palette.ink)
+        }
+    }
+    if (confirmDelete && onArchive != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Удалить «${source.name}»?") },
+            text = { Text("Счёт будет скрыт в архив, а прежние операции и история сохранятся.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    onArchive()
+                }) { Text("Удалить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("Отмена") }
+            },
+        )
+    }
+    if (pickIcon) {
+        IconAndColorPickerDialog(iconKey, colorIdx, { pickIcon = false }) { k, c ->
+            iconKey = k
+            colorIdx = c
+            pickIcon = false
+        }
+    }
 }
 
 @Composable
@@ -790,6 +987,7 @@ private fun SimplePage(title: String, onBack: () -> Unit, content: @Composable (
             Text(title, color = palette.ink, fontSize = 22.sp, modifier = Modifier.padding(start = 12.dp))
         }
         content()
+        Spacer(Modifier.height(80.dp))
     }
 }
 
