@@ -21,6 +21,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -111,21 +112,21 @@ fun CreditEditBody(
     val existing = ledger.credits.firstOrNull { it.id == id }
     val accounts = ledger.accounts.filter { !it.archived && it.capitalBucket == ru.familybudget.core.model.CapitalBucket.CASH }
     val operationalAccounts = accounts.filter { !it.isReserve }
-    var name by remember(id) { mutableStateOf(existing?.name ?: "") }
-    var accountId by remember(id) { mutableStateOf(existing?.accountId ?: target ?: accounts.firstOrNull()?.id.orEmpty()) }
-    var principal by remember(id) { mutableStateOf(existing?.let { editableAmount(it.principalKopecks) } ?: initial.takeIf { it > 0 }?.let { editableAmount(it) }.orEmpty()) }
-    var rate by remember(id) { mutableStateOf(existing?.let { editableAmount(it.annualRateBp.toLong()) } ?: "12.5") }
-    var term by remember(id) { mutableStateOf(existing?.termMonths?.toString() ?: "12") }
-    var payment by remember(id) { mutableStateOf(existing?.let { editableAmount(it.paymentKopecks) } ?: "") }
-    var day by remember(id) { mutableStateOf(existing?.paymentDay?.toString() ?: "12") }
-    var comment by remember(id) { mutableStateOf(existing?.comment ?: "") }
-    var receive by remember(id) { mutableStateOf(existing == null) }
+    var name by rememberSaveable(id) { mutableStateOf(existing?.name ?: "") }
+    var accountId by rememberSaveable(id) { mutableStateOf(existing?.accountId ?: target ?: accounts.firstOrNull()?.id.orEmpty()) }
+    var principal by rememberSaveable(id) { mutableStateOf(existing?.let { editableAmount(it.principalKopecks) } ?: initial.takeIf { it > 0 }?.let { editableAmount(it) }.orEmpty()) }
+    var rate by rememberSaveable(id) { mutableStateOf(existing?.let { editableAmount(it.annualRateBp.toLong()) } ?: "12.5") }
+    var term by rememberSaveable(id) { mutableStateOf(existing?.termMonths?.toString() ?: "12") }
+    var payment by rememberSaveable(id) { mutableStateOf(existing?.let { editableAmount(it.paymentKopecks) } ?: "") }
+    var day by rememberSaveable(id) { mutableStateOf(existing?.paymentDay?.toString() ?: "12") }
+    var comment by rememberSaveable(id) { mutableStateOf(existing?.comment ?: "") }
+    var receive by rememberSaveable(id) { mutableStateOf(existing == null) }
     var penaltyOpen by remember { mutableStateOf(false) }
     val principalValue = (exactAmount(principal) ?: 0L)
     val rateBp = exactAmount(rate)?.takeIf { it in 0..100000 }?.toInt() ?: -1
     val termValue = term.toIntOrNull() ?: 0
     val outstanding = existing?.let { Credits.outstanding(it, ledger.operations) } ?: principalValue
-    var start by remember(id) { mutableStateOf((existing?.startDate ?: LocalDate.now()).toString()) }
+    var start by rememberSaveable(id) { mutableStateOf((existing?.startDate ?: LocalDate.now()).toString()) }
     val startDay = runCatching { LocalDate.parse(start) }.getOrNull()
     val paidBody = ledger.operations.filter { id != null && it.creditId == id && it.type == ru.familybudget.core.model.OperationType.EXPENSE }.sumOf { it.principalKopecks ?: 0L }
     var busy by remember { mutableStateOf(false) }
@@ -153,7 +154,7 @@ fun CreditEditBody(
             receive,
         )
     }
-    var paying by remember { mutableStateOf(false) }
+    var paying by rememberSaveable { mutableStateOf(false) }
     if (paying && existing != null) CreditPaymentDialog(ledger, listOf(existing), existing.paymentKopecks,
         existing.accountId, "", { paying = false }, {})
     Column(Modifier.fillMaxSize().background(palette.page).imePadding()) {
@@ -240,10 +241,10 @@ private fun PenaltyDialog(
     onConfirm: (String, Long, LocalDate, String) -> Unit,
 ) {
     val palette = LocalPalette.current
-    var amount by remember { mutableStateOf("") }
-    var accountId by remember { mutableStateOf(accounts.firstOrNull()?.id.orEmpty()) }
+    var amount by rememberSaveable { mutableStateOf("") }
+    var accountId by rememberSaveable { mutableStateOf(accounts.firstOrNull()?.id.orEmpty()) }
     var date by remember { mutableStateOf(LocalDate.now().toString()) }
-    var comment by remember { mutableStateOf("Пени / штрафы") }
+    var comment by rememberSaveable { mutableStateOf("Пени / штрафы") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Начислить пени / штрафы") },
@@ -286,21 +287,21 @@ internal fun CreditPaymentDialog(
     val vm: CreditViewModel = hiltViewModel()
     val palette = LocalPalette.current
     val accounts = ledger.accounts.filter { !it.archived && it.capitalBucket == ru.familybudget.core.model.CapitalBucket.CASH }
-    var selected by remember { mutableStateOf(choices.singleOrNull()?.id) }
+    var selected by rememberSaveable { mutableStateOf(choices.singleOrNull()?.id) }
     val credit = choices.find { it.id == selected }
     val debt = credit?.let { Credits.outstanding(it, ledger.operations) } ?: 0L
-    var amount by remember { mutableStateOf(editableAmount(initial)) }
+    var amount by rememberSaveable { mutableStateOf(editableAmount(initial)) }
     val value = positiveAmountOrNull(amount) ?: 0L
-    var accountId by remember { mutableStateOf(source) }
-    var day by remember { mutableStateOf(LocalDate.now().toString()) }
+    var accountId by rememberSaveable { mutableStateOf(source) }
+    var day by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
     val date = runCatching { LocalDate.parse(day) }.getOrNull()
-    var principal by remember(value, selected) {
+    var principal by rememberSaveable(value, selected) {
         mutableStateOf(editableAmount(Credits.split(debt, credit?.annualRateBp ?: 0, value).first))
     }
     val body = exactAmount(principal)
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
-    var receipt by remember { mutableStateOf<String?>(null) }
+    var receipt by rememberSaveable { mutableStateOf<String?>(null) }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     receipt?.let { message ->
         AlertDialog(onDismissRequest = dismiss, title = { Text("Платёж проведён") },

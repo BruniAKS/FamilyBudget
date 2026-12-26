@@ -15,3 +15,6 @@
 -dontwarn com.google.firebase.**
 -keep class com.google.android.gms.** { *; }
 -dontwarn com.google.android.gms.**
+
+# Hilt LazyClassKeyMap requires distinct class names in optimized releases.
+-keep class ru.familybudget.app.** extends androidx.lifecycle.ViewModel { *; }

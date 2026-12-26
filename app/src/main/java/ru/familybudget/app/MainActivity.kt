@@ -30,9 +30,11 @@ class MainActivity : ComponentActivity() {
             val mode by vm.settings.theme.collectAsState(ThemeMode.SYSTEM)
             val fontScale by vm.settings.fontScale.collectAsState(1f)
             val amoledBlack by vm.settings.amoledBlack.collectAsState(false)
-            val buttonShape by vm.settings.buttonShape.collectAsState(ButtonShape.ROUND)
+            val buttonShape by vm.settings.buttonShape.collectAsState(ButtonShape.SQUARE)
+            val ledger by vm.session.ledger.collectAsState()
             BudgetTheme(mode, fontScale, amoledBlack, buttonShape) {
-                BudgetRoot(occurrence)
+                if (!ledger.ready) ru.familybudget.app.ui.StatusPane(ledger.loadFailed, vm.session::retry)
+                else BudgetRoot(occurrence)
             }
         }
     }
@@ -43,4 +45,4 @@ class MainActivity : ComponentActivity() {
 }
 
 @HiltViewModel
-class ThemeViewModel @Inject constructor(val settings: SettingsStore) : ViewModel()
+class ThemeViewModel @Inject constructor(val settings: SettingsStore, val session: ru.familybudget.app.data.Session) : ViewModel()

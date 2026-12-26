@@ -92,8 +92,8 @@ fun ReportsHubRoute(kind: OperationType, onBack: () -> Unit) {
     val ledger by vm.ledger.collectAsState()
     val month by vm.month.collectAsState()
     val start by vm.startDay.collectAsState(1)
-    var tab by remember { mutableStateOf(0) }
-    var scale by remember { mutableStateOf(1) }
+    var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
+    var scale by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(1) }
     var accountId by remember { mutableStateOf<String?>(null) }
     ReportsHubBody(
         ledger, kind, month, start, tab, scale, accountId, onBack,
@@ -129,7 +129,7 @@ fun ReportsHubBody(
     onCopy: () -> Unit,
 ) {
     val palette = LocalPalette.current
-    Column(Modifier.fillMaxSize().background(palette.page).verticalScroll(rememberScrollState()).padding(16.dp)) {
+    Column(Modifier.fillMaxSize().background(palette.page).padding(horizontal = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("‹", color = palette.ink, fontSize = 28.sp, modifier = Modifier.clickable(onClick = onBack).padding(end = 8.dp))
             listOf("Отчёт", "Бюджет").forEachIndexed { index, label ->
@@ -144,7 +144,7 @@ fun ReportsHubBody(
             }
         }
         if (tab == 0) ReportPage(ledger, kind, month, startDay, scale, accountId, onScale, onShift, onAccount)
-        else BudgetPage(ledger, kind, month, startDay, onShift, onLimit, onCopy)
+        else Column(Modifier.verticalScroll(rememberScrollState()).padding(8.dp)) { BudgetPage(ledger, kind, month, startDay, onShift, onLimit, onCopy) }
     }
 }
 
@@ -273,6 +273,7 @@ private fun ReportPage(
     val days = java.time.temporal.ChronoUnit.DAYS.between(range.first, range.second) + 1L
     val buckets = buildBuckets(ledger, ops, drillGroup == null)
 
+    WorkspacePanels(primary = {
     Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(0 to "День", 1 to "Месяц", 2 to "Год").forEach { (value, label) ->
             Text(label, color = if (scale == value) palette.buttonInk else palette.ink,
@@ -285,7 +286,7 @@ private fun ReportPage(
         Text(Ru.monthTitle(month), color = palette.ink, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
         Icon(Icons.Outlined.ChevronRight, "Вперёд", tint = palette.ink, modifier = Modifier.clickable { onShift(if (scale == 2) 12 else 1) })
     }
-    var pick by remember { mutableStateOf(false) }
+    var pick by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val account = ledger.accounts.firstOrNull { it.id == accountId }
     Text(account?.name ?: "Все счета", color = palette.ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp).clickable { pick = true })
     if (pick) {
@@ -313,8 +314,12 @@ private fun ReportPage(
         if (spending.property > 0) Text("В том числе имущество · " + Kopecks(spending.property).formatRub(), color = palette.ink)
         Text("В среднем за день без имущества · " + Kopecks(spending.average(days)).formatRub(), color = palette.muted, fontSize = 13.sp)
     } else Text("В среднем за день · " + Kopecks(total / days).formatRub(), color = palette.muted, fontSize = 13.sp)
-    Donut(buckets, total, buckets.firstOrNull()?.name ?: "")
-    BucketList(buckets, total) { b -> drill = b.groupId }
+    if (total > 0) Donut(buckets, total, buckets.firstOrNull()?.name ?: "")
+    }, secondary = {
+        if (LocalSplit.current) Text("По категориям", color = palette.ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        if (buckets.isEmpty()) Text("Нет операций за этот период", color = palette.muted, modifier = Modifier.padding(12.dp))
+        BucketList(buckets, total) { b -> drill = b.groupId }
+    })
 }
 
 private data class LimitItem(
@@ -387,7 +392,7 @@ private fun BudgetPage(
 @Composable
 private fun LimitRow(item: LimitItem, limit: Long, chevron: Boolean, onOpen: () -> Unit, onLimit: (String, String) -> Unit) {
     val palette = LocalPalette.current
-    var edit by remember { mutableStateOf(false) }
+    var edit by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var raw by remember(limit) { mutableStateOf(if (limit == 0L) "" else (limit / 100).toString()) }
     val over = limit > 0 && item.spent > limit
     val ratio = if (limit == 0L) 0f else (item.spent.toFloat() / limit).coerceIn(0f, 1f)

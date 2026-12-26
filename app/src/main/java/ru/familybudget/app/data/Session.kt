@@ -6,6 +6,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import ru.familybudget.core.model.Account
 import ru.familybudget.core.model.Attachment
@@ -26,6 +28,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 data class Ledger(
     val ready: Boolean = false,
+    val loadFailed: Boolean = false,
     val householdId: String = Ids.HOUSEHOLD,
     val householdName: String = "Семейный бюджет",
     val members: List<Member> = emptyList(),
@@ -56,10 +59,17 @@ class MonthStore @Inject constructor() {
 }
 
 @Singleton
-class Session @Inject constructor(dao: BudgetDao) {
+class Session @Inject constructor(private val dao: BudgetDao) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    val ledger: StateFlow<Ledger> = combine(
+    private val refresh = kotlinx.coroutines.flow.MutableStateFlow(0)
+    fun retry() { refresh.value++ }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val ledger: StateFlow<Ledger> = refresh.flatMapLatest { observeLedger() }
+        .stateIn(scope, SharingStarted.Eagerly, Ledger())
+
+    private fun observeLedger() = combine(
         dao.observeMeta(),
         dao.observeMembers(),
         dao.observeAccounts(),
@@ -113,7 +123,11 @@ class Session @Inject constructor(dao: BudgetDao) {
                     .sortedWith(compareBy({ it.sort }, { it.name })),
             )
         }
-        .stateIn(scope, SharingStarted.Eagerly, Ledger())
+        .catch { failure ->
+            if (failure !is Exception) throw failure
+            android.util.Log.e("FamilyBudget", "Ledger unavailable", failure)
+            emit(Ledger(loadFailed = true))
+        }
 
     private data class BasePack(
         val meta: MetaEntity?,

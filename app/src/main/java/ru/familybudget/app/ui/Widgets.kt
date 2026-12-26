@@ -5,6 +5,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -151,7 +158,7 @@ fun PrimaryButton(text: String, modifier: Modifier = Modifier, icon: ImageVector
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
+            .clip(MaterialTheme.shapes.medium)
             .background(palette.button)
             .clickable(onClick = onClick)
             .padding(vertical = 16.dp),
@@ -332,33 +339,13 @@ fun CategoryIconBadge(
 ) {
     val color = PaletteColors.colorFor(colorIdx, LocalPalette.current.dark)
     val resId = IconCatalog.resFor(iconKey)
-    if (isGroup) {
-        Box(
-            modifier = modifier
-                .size(size)
-                .clip(RoundedCornerShape(size * 0.3f))
-                .background(color),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painterResource(resId),
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(size * 0.55f),
-            )
-        }
-    } else {
-        Box(
-            modifier = modifier.size(size),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painterResource(resId),
-                contentDescription = null,
-                tint = color,
-                modifier = Modifier.size(size * 0.8f),
-            )
-        }
+    val palette = LocalPalette.current
+    val back = lerp(palette.card, color, if (palette.dark) 0.18f else 0.12f)
+    val iconColor = readableTint(color, back, palette.ink)
+    Box(modifier.size(size).clip(RoundedCornerShape(size * 0.3f)).background(back),
+        contentAlignment = Alignment.Center) {
+        Icon(painterResource(resId), contentDescription = null, tint = iconColor,
+            modifier = Modifier.size(size * if (isGroup) 0.60f else 0.64f))
     }
 }
 
@@ -415,6 +402,7 @@ fun FullScreenEditDialog(
     onDismiss: () -> Unit,
     onSave: () -> Unit,
     onDelete: (() -> Unit)? = null,
+    sidePanel: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -422,9 +410,10 @@ fun FullScreenEditDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().padding(bottom = 24.dp),
-            contentAlignment = Alignment.Center) {
-          Column(Modifier.widthIn(max = 580.dp).fillMaxWidth()
+        BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().padding(bottom = 24.dp)) {
+          val side = sidePanel && canSplit(maxWidth.value, LocalDensity.current.fontScale)
+          Column(Modifier.align(if (side) Alignment.CenterEnd else Alignment.Center)
+              .widthIn(max = if (side) maxWidth / 2 else 580.dp).fillMaxWidth()
               .background(palette.page, RoundedCornerShape(22.dp))) {
             EditModalHeader(
                 title = title,
@@ -504,7 +493,7 @@ fun IconAndColorPickerDialog(
 ) {
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         IconAndColorPickerBody(initialIconKey, initialColorIdx, onDismiss, onConfirm)
     }
@@ -522,6 +511,7 @@ private fun RowScope.IconChipBox(
         modifier = Modifier
             .weight(1f)
             .height(48.dp)
+            .semantics { selected = isSelected }
             .clip(RoundedCornerShape(14.dp))
             .background(if (isSelected) selectedColorValue.copy(alpha = 0.25f) else palette.card)
             .then(
@@ -533,7 +523,7 @@ private fun RowScope.IconChipBox(
     ) {
         Icon(
             painter = painterResource(IconCatalog.resFor(iconKey)),
-            contentDescription = null,
+            contentDescription = IconCatalog.all.firstOrNull { it.key == iconKey }?.label ?: "Значок",
             tint = if (isSelected) selectedColorValue else palette.ink,
             modifier = Modifier.size(24.dp),
         )
@@ -548,10 +538,10 @@ fun IconAndColorPickerBody(
     onConfirm: (iconKey: String, colorIdx: Int) -> Unit,
 ) {
     val palette = LocalPalette.current
-    var selectedIcon by remember { mutableStateOf(initialIconKey) }
-    var selectedColor by remember { mutableIntStateOf(initialColorIdx) }
-    var query by remember { mutableStateOf("") }
-    var selectedSectionId by remember { mutableStateOf<String?>(null) }
+    var selectedIcon by rememberSaveable { mutableStateOf(initialIconKey) }
+    var selectedColor by rememberSaveable { mutableIntStateOf(initialColorIdx) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var selectedSectionId by rememberSaveable { mutableStateOf<String?>(null) }
     val selectedColorValue = PaletteColors.colorFor(selectedColor, palette.dark)
 
     val isFiltered = selectedSectionId != null || query.isNotBlank()
@@ -587,7 +577,8 @@ fun IconAndColorPickerBody(
                 Text("Выберите цвет и иконку", color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             }
             Column {
-                (0 until 16).chunked(8).forEach { rowIdxs ->
+                val swatches = if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 416) 6 else 8
+                (0 until 16).chunked(swatches).forEach { rowIdxs ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -599,14 +590,17 @@ fun IconAndColorPickerBody(
                             val isSelected = idx == selectedColor
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .semantics { selected = isSelected; contentDescription = PaletteColors.names.getOrNull(idx) ?: "Цвет" }
+                                    .clickable { selectedColor = idx }
+                                    .padding(horizontal = 3.dp, vertical = 7.dp)
                                     .clip(CircleShape)
                                     .background(color)
                                     .then(
                                         if (isSelected) Modifier.border(3.dp, palette.ink, CircleShape)
                                         else Modifier
-                                    )
-                                    .clickable { selectedColor = idx },
+                                    ),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (isSelected) {
@@ -788,4 +782,14 @@ fun IconAndColorPickerBody(
             item(key = "bottom_pad") { Spacer(Modifier.height(24.dp)) }
         }
     }
+}
+
+internal fun readableTint(tint: Color, surface: Color, fallback: Color): Color {
+    val bg = surface.luminance()
+    for (step in 0..10) {
+        val candidate = lerp(tint, fallback, step / 10f)
+        val fg = candidate.luminance()
+        if ((maxOf(bg, fg) + 0.05f) / (minOf(bg, fg) + 0.05f) >= 3.1f) return candidate
+    }
+    return fallback
 }

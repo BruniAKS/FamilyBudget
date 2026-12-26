@@ -53,7 +53,7 @@ class StyleViewModel @Inject constructor(val settings: SettingsStore) : ViewMode
 @Composable
 fun StyleRoute(onBack: () -> Unit) {
     val vm: StyleViewModel = hiltViewModel()
-    val shape by vm.settings.buttonShape.collectAsState(ButtonShape.ROUND)
+    val shape by vm.settings.buttonShape.collectAsState(ButtonShape.SQUARE)
     val theme by vm.settings.theme.collectAsState(ThemeMode.SYSTEM)
     val amoled by vm.settings.amoledBlack.collectAsState(false)
     val scope = rememberCoroutineScope()
@@ -126,7 +126,7 @@ fun StyleBody(
                 .clip(RoundedCornerShape(18.dp))
                 .background(palette.card),
         ) {
-            SelectableRow("Квадратные", shape == ButtonShape.SQUARE) { onShape(ButtonShape.SQUARE) }
+            SelectableRow("Скруглённые", shape == ButtonShape.SQUARE) { onShape(ButtonShape.SQUARE) }
             HorizontalDivider(color = palette.line, modifier = Modifier.padding(horizontal = 16.dp))
             SelectableRow("Круглые", shape == ButtonShape.ROUND) { onShape(ButtonShape.ROUND) }
         }

@@ -14,6 +14,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Percent
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -97,8 +105,66 @@ fun MenuRoute(
     onSettings: () -> Unit,
     onAccountingParams: () -> Unit,
     onBackups: () -> Unit,
+    onStyle: () -> Unit,
+    onAutopay: () -> Unit,
+    onCategories: () -> Unit,
+    onCharts: () -> Unit,
+    onImport: () -> Unit,
+    onAccounts: () -> Unit,
 ) {
-    MenuBody(onSettings, onAccountingParams, onBackups)
+    val palette = LocalPalette.current
+    WorkspacePanels(primary = {
+        Text("Меню", fontSize = 24.sp, color = palette.ink, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(vertical = 8.dp))
+        MenuBlockHeader("Управление")
+        MenuBlockCard {
+            MenuNavRow(Icons.Outlined.GridView, "Статьи расходов", onClick = onCategories)
+            MenuNavRow(Icons.Outlined.Autorenew, "Автоплатежи", onClick = onAutopay)
+            MenuNavRow(Icons.Outlined.Percent, "Счета и кредиты", onClick = onAccounts)
+            MenuNavRow(Icons.Outlined.BarChart, "Графики", onClick = onCharts)
+        }
+        MenuBlockHeader("Настройки")
+        MenuBlockCard {
+            if (!LocalSplit.current) MenuNavRow(Icons.Outlined.Palette, "Оформление", onClick = onStyle)
+            MenuNavRow(Icons.Outlined.Tune, "Параметры учёта", onClick = onAccountingParams)
+            MenuNavRow(Icons.Outlined.FileDownload, "Импорт выписки", onClick = onImport)
+            MenuNavRow(Icons.Outlined.Backup, "Резервные копии и экспорт", onClick = onBackups)
+            MenuNavRow(Icons.Outlined.Settings, "Настройки приложения", onClick = onSettings)
+        }
+    }, secondary = { if (LocalSplit.current) AppearanceControls() })
+}
+
+@Composable
+internal fun AppearancePage(onBack: () -> Unit) {
+    Column(Modifier.fillMaxSize().background(LocalPalette.current.page)) {
+        EditModalHeader(title = "Оформление", onSave = onBack, onCancel = onBack)
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) { AppearanceControls(false) }
+    }
+}
+
+@Composable
+private fun AppearanceControls(title: Boolean = true) {
+    val vm: NewSettingsViewModel = hiltViewModel()
+    val scale by vm.fontScale.collectAsState(1f)
+    val theme by vm.theme.collectAsState(ThemeMode.SYSTEM)
+    val amoled by vm.amoledBlack.collectAsState(false)
+    val shape by vm.buttonShape.collectAsState(ButtonShape.SQUARE)
+    val palette = LocalPalette.current
+    if (title) Text("Оформление", color = palette.ink, fontWeight = FontWeight.SemiBold,
+        fontSize = 22.sp, modifier = Modifier.padding(vertical = 6.dp))
+    MenuBlockHeader("Тема")
+    SegmentedToggleRow(listOf(ThemeMode.LIGHT to "Светлая", ThemeMode.DARK to "Тёмная", ThemeMode.SYSTEM to "Системная"), theme) {
+        vm.setAppearance(it, false)
+    }
+    if (theme == ThemeMode.DARK) RadioSelectRow("Чёрный фон AMOLED", amoled) { vm.setAppearance(theme, !amoled) }
+    MenuBlockHeader("Размер текста")
+    SegmentedToggleRow(listOf(0.9f to "Мелкий", 1f to "Средний", 1.15f to "Крупный"), scale) { vm.setFontScale(it) }
+    MenuBlockHeader("Форма кнопок")
+    SegmentedToggleRow(listOf(ButtonShape.SQUARE to "Скруглённые", ButtonShape.ROUND to "Круглые"), shape) { vm.setButtonShape(it) }
+    MenuBlockHeader("Предпросмотр")
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf("7", "8", "9", "+").forEach { CalcKey(it, Modifier.weight(1f)) }
+    }
 }
 
 @Composable
@@ -230,7 +296,7 @@ fun NewSettingsRoute(onBack: () -> Unit) {
     val theme by vm.theme.collectAsState(ThemeMode.SYSTEM)
     val amoled by vm.amoledBlack.collectAsState(false)
     val fontScale by vm.fontScale.collectAsState(1f)
-    val buttonShape by vm.buttonShape.collectAsState(ButtonShape.ROUND)
+    val buttonShape by vm.buttonShape.collectAsState(ButtonShape.SQUARE)
     val sounds by vm.soundsEnabled.collectAsState(true)
     val currency by vm.currency.collectAsState("RUB")
     val language by vm.language.collectAsState(AppLanguage.RU)
@@ -398,12 +464,12 @@ fun NewSettingsBody(
             )
         }
 
-        // 5. Стиль и оформление (Кнопки: Квадратные / Круглые)
+        // 5. Стиль и оформление (Кнопки: Скруглённые / Круглые)
         MenuBlockHeader("Стиль и оформление")
         MenuBlockCard {
             Text("Кнопки", color = palette.muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
             SegmentedToggleRow(
-                options = listOf(ButtonShape.SQUARE to "Квадратные", ButtonShape.ROUND to "Круглые"),
+                options = listOf(ButtonShape.SQUARE to "Скруглённые", ButtonShape.ROUND to "Круглые"),
                 selected = buttonShape,
                 onSelect = onButtonShape,
             )
@@ -1061,11 +1127,14 @@ private fun MenuNavRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
+            .heightIn(min = 52.dp).clickable(onClick = onClick)
+            .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = palette.muted, modifier = Modifier.size(20.dp))
+        val tint = readableTint(PaletteColors.colorFor(title.length % 8, palette.dark), palette.card, palette.ink)
+        Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(tint.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -1136,28 +1205,22 @@ private fun <T> SegmentedToggleRow(
     onSelect: (T) -> Unit,
 ) {
     val palette = LocalPalette.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        options.forEach { (value, label) ->
-            val isSel = value == selected
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (isSel) palette.button else palette.page)
-                    .clickable { onSelect(value) }
-                    .padding(vertical = 10.dp, horizontal = 8.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = label,
-                    color = if (isSel) palette.buttonInk else palette.ink,
-                    fontSize = 13.sp,
-                    fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
-                    maxLines = 1,
-                )
+    BoxWithConstraints(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(palette.card).padding(4.dp)) {
+        val perLine = if (maxWidth.value / LocalDensity.current.fontScale < options.size * 90f) 1 else options.size
+        Column {
+            options.chunked(perLine).forEach { row ->
+                Row(Modifier.fillMaxWidth()) {
+                    row.forEach { (value, label) ->
+                        val on = value == selected
+                        Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                            .background(if (on) palette.navSelected else palette.card)
+                            .selectable(on, role = Role.RadioButton, onClick = { onSelect(value) })
+                            .padding(4.dp), contentAlignment = Alignment.Center) {
+                            Text(label, color = if (on) palette.navSelectedInk else palette.ink, fontSize = 13.sp,
+                                fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+                        }
+                    }
+                }
             }
         }
     }

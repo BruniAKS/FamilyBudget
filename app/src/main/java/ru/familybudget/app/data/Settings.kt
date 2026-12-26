@@ -29,7 +29,7 @@ data class AppSettings(
     val theme: ThemeMode = ThemeMode.SYSTEM,
     val fontScale: Float = 1f,
     val monthStartDay: Int = 1,
-    val buttonShape: ButtonShape = ButtonShape.ROUND,
+    val buttonShape: ButtonShape = ButtonShape.SQUARE,
     val amoledBlack: Boolean = false,
     val budgetMode: BudgetMode = BudgetMode.PERSONAL,
     val profileName: String = "Основной профиль",
@@ -165,8 +165,8 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
 
     val buttonShape: Flow<ButtonShape> = context.settingsStore.data.map { prefs ->
         when (prefs[buttonShapeKey]) {
-            "square" -> ButtonShape.SQUARE
-            else -> ButtonShape.ROUND
+            "round" -> ButtonShape.ROUND
+            else -> ButtonShape.SQUARE
         }
     }
 

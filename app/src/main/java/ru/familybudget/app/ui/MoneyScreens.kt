@@ -516,7 +516,7 @@ fun CapitalRoute(onAccounts: () -> Unit, onCredit: (String?) -> Unit = {}) {
     val propertyAccounts = accounts.filter { it.capitalBucket == CapitalBucket.PROPERTY }
     val creditsTotal = Credits.totalOutstanding(ledger.credits, ledger.operations, asOf)
 
-    Column(Modifier.fillMaxSize().background(palette.page).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+    WorkspacePanels(primary = {
         TitleMonth("Капитал", month, { vm.shift(-1) }, { vm.shift(1) })
         Row {
             modes.forEachIndexed { index, label ->
@@ -540,6 +540,7 @@ fun CapitalRoute(onAccounts: () -> Unit, onCredit: (String?) -> Unit = {}) {
             staleProperty = staleProperty,
         )
         Spacer(Modifier.height(8.dp))
+    }, secondary = {
         ObligationsBlock(ledger, month, onCredit)
         Spacer(Modifier.height(8.dp))
         Column(
@@ -559,7 +560,7 @@ fun CapitalRoute(onAccounts: () -> Unit, onCredit: (String?) -> Unit = {}) {
             Text(Ru.dayMonthYear(asOf), color = palette.positive, fontSize = 12.sp, textAlign = TextAlign.Center, maxLines = 1)
         }
         Spacer(Modifier.height(96.dp))
-    }
+    })
     if (snapshot) {
         FullScreenEditDialog(
             title = "Остатки на ${Ru.dayMonthYear(asOf)}",

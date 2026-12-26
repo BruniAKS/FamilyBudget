@@ -5,6 +5,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -127,8 +136,8 @@ fun BudgetRoot(openOccurrence: String?) {
                     onAppSettings = { nav.navigate(Routes.APP_SETTINGS) },
                     onBackups = { nav.navigate(Routes.BACKUPS) },
                     onAutopay = { nav.navigate(Routes.AUTOPAY) },
-                    onCharts = { nav.navigate(Routes.CHARTS) },
-                    onCategories = { nav.navigate(Routes.CATEGORIES) },
+                    onCharts = { nav.navigate("charts?mode=0") },
+                    onCategories = { nav.navigate("categories?kind=EXPENSE") },
                     onStyle = { nav.navigate(Routes.STYLE) },
                 )
             }
@@ -187,7 +196,7 @@ fun BudgetRoot(openOccurrence: String?) {
                 ReportsHubRoute(kind) { nav.closeChild() }
             }
             composable(Routes.APP_SETTINGS) { NewSettingsRoute { nav.closeChild() } }
-            composable(Routes.STYLE) { StyleRoute { nav.closeChild() } }
+            composable(Routes.STYLE) { AppearancePage { nav.closeChild() } }
             composable(
                 Routes.EDIT_OP,
                 arguments = listOf(navArgument("opId") { type = NavType.StringType }),
@@ -258,7 +267,8 @@ private fun MainPager(
             1 -> MoneyTabRoute(ru.familybudget.core.model.OperationType.INCOME, { onReports(ru.familybudget.core.model.OperationType.INCOME) }, onOpen, onMessage, onBorrow)
             2 -> AccountsTabRoute(onMessage, onCredit)
             3 -> CapitalRoute(onAccounts = { onPage(2) }, onCredit = onCredit)
-            else -> MenuRoute(onSettings = onAppSettings, onAccountingParams = onSettings, onBackups = onBackups)
+            else -> MenuRoute(onAppSettings, onSettings, onBackups, onStyle, onAutopay, onCategories,
+                onCharts, onImport, { onPage(2) })
         }
     }
 }
@@ -267,37 +277,29 @@ private fun MainPager(
 private fun BudgetBar(selected: Int, onSelect: (Int) -> Unit) {
     val palette = LocalPalette.current
     val items = listOf(
-        "Расходы" to Icons.Outlined.ShoppingCart,
-        "Доходы" to Icons.Outlined.Payments,
+        "Расходы" to Icons.Outlined.ArrowDownward,
+        "Доходы" to Icons.Outlined.ArrowUpward,
         "Счета" to Icons.Outlined.AccountBalanceWallet,
         "Капитал" to Icons.Outlined.ShowChart,
         "Меню" to Icons.Outlined.Menu,
     )
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 8.dp, vertical = 8.dp)
-            .shadow(8.dp, RoundedCornerShape(28.dp))
-            .clip(RoundedCornerShape(28.dp))
-            .background(palette.nav)
-            .padding(6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        items.forEachIndexed { index, pair ->
-            val (label, icon) = pair
-            val on = selected == index
-            Column(
-                Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(if (on) palette.navSelected else androidx.compose.ui.graphics.Color.Transparent)
-                    .clickable { onSelect(index) }
-                    .padding(vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Icon(icon, label, tint = if (on) palette.navSelectedInk else palette.muted)
-                Text(label, color = if (on) palette.navSelectedInk else palette.muted, fontSize = 11.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1)
+    BoxWithConstraints(Modifier.fillMaxWidth().background(palette.nav).navigationBarsPadding()) {
+        val showNames = maxWidth.value / LocalDensity.current.fontScale >= 300f
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp)) {
+            items.forEachIndexed { index, (label, icon) ->
+                val on = selected == index
+                val ink = if (on) palette.navSelectedInk else palette.muted
+                Column(Modifier.weight(1f).heightIn(min = 48.dp)
+                    .selectable(selected = on, role = Role.Tab, onClick = { onSelect(index) }),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center) {
+                    Box(Modifier.size(54.dp, 30.dp).clip(RoundedCornerShape(16.dp))
+                        .background(if (on) palette.navSelected else palette.nav), contentAlignment = Alignment.Center) {
+                        Icon(icon, if (showNames) null else label, tint = ink, modifier = Modifier.size(22.dp))
+                    }
+                    if (showNames) Text(label, color = ink, fontSize = 11.sp, lineHeight = 15.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                }
             }
         }
     }

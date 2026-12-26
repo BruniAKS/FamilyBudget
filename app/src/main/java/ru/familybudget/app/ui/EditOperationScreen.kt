@@ -41,6 +41,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -111,13 +112,13 @@ fun EditOperationRoute(opId: String, onClose: () -> Unit, onMessage: (String) ->
     val context = LocalContext.current
     val op = ledger.operations.firstOrNull { it.id == opId }
 
-    var accountId by remember(opId) { mutableStateOf<String?>(null) }
-    var categoryId by remember(opId) { mutableStateOf<String?>(null) }
-    var amount by remember(opId) { mutableStateOf<Long?>(null) }
-    var date by remember(opId) { mutableStateOf<LocalDate?>(null) }
-    var time by remember(opId) { mutableStateOf<LocalTime?>(null) }
-    var comment by remember(opId) { mutableStateOf<String?>(null) }
-    var dialog by remember { mutableStateOf("") }
+    var accountId by rememberSaveable(opId) { mutableStateOf<String?>(null) }
+    var categoryId by rememberSaveable(opId) { mutableStateOf<String?>(null) }
+    var amount by rememberSaveable(opId) { mutableStateOf<Long?>(null) }
+    var date by rememberSaveable(opId) { mutableStateOf<LocalDate?>(null) }
+    var time by rememberSaveable(opId) { mutableStateOf<LocalTime?>(null) }
+    var comment by rememberSaveable(opId) { mutableStateOf<String?>(null) }
+    var dialog by rememberSaveable { mutableStateOf("") }
     var submitting by remember(opId) { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -253,7 +254,7 @@ fun EditOperationRoute(opId: String, onClose: () -> Unit, onMessage: (String) ->
             )
         }
         "amount" -> {
-            var text by remember { mutableStateOf(editableAmount(curAmount)) }
+            var text by rememberSaveable { mutableStateOf(editableAmount(curAmount)) }
             AlertDialog(
                 onDismissRequest = { dialog = "" },
                 title = { Text("Сумма") },
@@ -304,7 +305,7 @@ fun EditOperationRoute(opId: String, onClose: () -> Unit, onMessage: (String) ->
             )
         }
         "comment" -> {
-            var draft by remember { mutableStateOf(curComment) }
+            var draft by rememberSaveable { mutableStateOf(curComment) }
             AlertDialog(
                 onDismissRequest = { dialog = "" },
                 title = { Text("Комментарий") },
