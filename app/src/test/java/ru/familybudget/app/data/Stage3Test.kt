@@ -11,6 +11,10 @@ import ru.familybudget.app.ui.theme.DarkPalette
 
 class Stage3Test {
     @Test fun panelWidths() {
+        assertTrue(canSplit(540f, 1.3f, 600f))
+        assertFalse(canSplit(540f, 1f, 600f, ru.familybudget.app.data.PanelMode.SINGLE))
+        assertTrue(canSplit(520f, 1f, 850f, ru.familybudget.app.data.PanelMode.DOUBLE))
+        assertFalse(canSplit(350f, 1f, 760f, ru.familybudget.app.data.PanelMode.DOUBLE))
         assertFalse(canSplit(390f, 1f))
         assertFalse(canSplit(599f, 1f))
         assertTrue(canSplit(600f, 1f))

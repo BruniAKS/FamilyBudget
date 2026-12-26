@@ -17,6 +17,7 @@ import javax.inject.Singleton
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
+enum class PanelMode { AUTO, SINGLE, DOUBLE }
 enum class ButtonShape { ROUND, SQUARE }
 
 enum class BudgetMode { PERSONAL, SHARED }
@@ -69,6 +70,14 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
     private val expenseAccountKey = stringPreferencesKey("default_expense_account")
     private val incomeAccountKey = stringPreferencesKey("default_income_account")
     private val monthStartKey = intPreferencesKey("month_start_day")
+    private val panelKey = stringPreferencesKey("panel_mode")
+    val panelMode = context.settingsStore.data.map { prefs ->
+        PanelMode.values().firstOrNull { it.name == prefs[panelKey] } ?: PanelMode.AUTO
+    }
+    suspend fun setPanelMode(mode: PanelMode) {
+        context.settingsStore.edit { it[panelKey] = mode.name }
+    }
+
     private val buttonShapeKey = stringPreferencesKey("button_shape")
     private val amoledBlackKey = booleanPreferencesKey("amoled_black")
     private val budgetModeKey = stringPreferencesKey("budget_mode")

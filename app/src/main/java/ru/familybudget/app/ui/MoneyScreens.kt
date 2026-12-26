@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -423,7 +424,12 @@ private fun ObligationsBlock(ledger: Ledger, month: YearMonth, onCredit: (String
     val interest = Credits.interestInPeriod(null, ledger.operations, from, asOf)
     val penalties = Credits.penaltiesInPeriod(null, ledger.operations, from, asOf)
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(palette.card).padding(16.dp)) {
-        Text("Обязательства", color = palette.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        var expanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+        Column(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(vertical = 6.dp)) {
+            Text(if (expanded) "Обязательства  ▴" else "Обязательства  ▾", color = palette.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(Kopecks(debt).formatRub(), color = palette.negative, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        }
+        if (!expanded) return@Column
         val events = ledger.operations.filter { it.date in from..asOf && it.status == OperationStatus.POSTED }
         val earned = events.filter { it.type == OperationType.INCOME }.sumOf { it.ownFlow() }
         val spending = events.spending(ledger.operations.purchasePayments())
@@ -445,7 +451,6 @@ private fun ObligationsBlock(ledger: Ledger, month: YearMonth, onCredit: (String
         Text("Платежи / свои доходы · $load", color = palette.ink)
         if (events.any { it.externalFunding() && it.creditId == null && it.linkedOperationId == null })
             Text("Проверьте старые поступления без связи с кредитом или резервом в разделе «Доходы».", color = palette.negative)
-        Text("долг ${Kopecks(debt).formatRub()}", color = palette.negative, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
         Text(
             "Платежи по кредитам за месяц: ${Kopecks(paid).formatRub()} (проценты ${Kopecks(interest).formatRub()})" +
                 if (penalties > 0) ", пени ${Kopecks(penalties).formatRub()}" else "",
@@ -517,8 +522,9 @@ fun CapitalRoute(onAccounts: () -> Unit, onCredit: (String?) -> Unit = {}) {
     val creditsTotal = Credits.totalOutstanding(ledger.credits, ledger.operations, asOf)
 
     WorkspacePanels(primary = {
-        TitleMonth("Капитал", month, { vm.shift(-1) }, { vm.shift(1) })
-        Row {
+        if (LocalSplit.current) Text("Капитал", color = LocalPalette.current.ink, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+        TitleMonth(if (LocalSplit.current) "" else "Капитал", month, { vm.shift(-1) }, { vm.shift(1) })
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
             modes.forEachIndexed { index, label ->
                 TextButton(onClick = { mode = index }) { Text(if (mode == index) "✓ $label" else label) }
             }

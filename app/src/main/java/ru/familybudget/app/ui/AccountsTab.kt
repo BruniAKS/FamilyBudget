@@ -118,10 +118,9 @@ fun AccountsTabBody(
     val today = LocalDate.now()
     val accounts = ledger.accounts.filter { !it.archived }
     fun balance(id: String) = Balances.balanceAt(id, today, ledger.accounts, ledger.snapshots, ledger.operations)
-    val cashAccounts = accounts.filter { it.capitalBucket == CapitalBucket.CASH }
-    val reserveAccounts = accounts.filter { it.capitalBucket == CapitalBucket.RESERVE }
-    val propertyAccounts = accounts.filter { it.capitalBucket == CapitalBucket.PROPERTY }
-    val reserveTotal = reserveAccounts.sumOf { balance(it.id) }
+    var picker by rememberSaveable { mutableStateOf<String?>(null) }
+    var revalue by rememberSaveable { mutableStateOf(false) }
+    val assets = accounts.filter { it.capitalBucket != CapitalBucket.CASH }
     val total = accounts.sumOf { balance(it.id) }
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
     var transfer by rememberSaveable { mutableStateOf(false) }
@@ -131,51 +130,18 @@ fun AccountsTabBody(
         Text("Счета", color = palette.ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
         Text(Kopecks(total).formatRub(), color = if (total < 0) Color(0xFFC62828) else palette.ink, fontSize = 32.sp, fontWeight = FontWeight.Bold)
 
-        if (reserveAccounts.isNotEmpty()) {
-            Column(
-                Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(24.dp)).background(palette.capitalBg).padding(16.dp),
-            ) {
-                Text("Резервный фонд", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    Kopecks(reserveTotal).formatRub(),
-                    color = palette.ink,
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-                Text(
-                    "${reserveAccounts.size} ${if (reserveAccounts.size == 1) "актив" else "актива"} · пополняется переводом между счетами",
-                    color = palette.ink.copy(alpha = 0.65f),
-                    fontSize = 12.sp,
-                )
+        listOf(CapitalBucket.CASH, CapitalBucket.RESERVE, CapitalBucket.MOVABLE, CapitalBucket.PROPERTY).forEach { group ->
+            val rows = accounts.filter { it.capitalBucket == group }
+            if (rows.isNotEmpty()) {
+                Text(bucketLabel(group), color = palette.muted, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+                rows.forEach { account ->
+                    AccountRow(account, balance(account.id), palette, { revalue = false; editId = account.id }, { onShow(account.id, it) })
+                }
             }
         }
-
-        Text("Денежные средства", color = palette.muted, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
-        if (cashAccounts.isEmpty()) {
-            Text("Нет счетов в разделе «Денежные средства»", color = palette.muted, fontSize = 13.sp)
-        }
-        cashAccounts.forEach { account -> AccountRow(account, balance(account.id), palette, { editId = account.id }, { onShow(account.id, it) }) }
-
-        Text("Резервный фонд", color = palette.muted, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
-        if (reserveAccounts.isEmpty()) {
-            Text("Нет активов в Резервном фонде", color = palette.muted, fontSize = 13.sp)
-        }
-        reserveAccounts.forEach { account -> AccountRow(account, balance(account.id), palette, { editId = account.id }, { onShow(account.id, it) }) }
-
-        val vehicles = accounts.filter { it.capitalBucket == CapitalBucket.MOVABLE }
-        Text("Движимое имущество", color = palette.muted, modifier = Modifier.padding(top = 16.dp))
-        vehicles.forEach { account -> AccountRow(account, balance(account.id), palette, { editId = account.id }, { onShow(account.id, it) }) }
-        run {
-            Text("Недвижимость", color = palette.muted, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
-            propertyAccounts.forEach { account -> AccountRow(account, balance(account.id), palette, { editId = account.id }, { onShow(account.id, it) }) }
-        }
-
-        Text("Добавить счёт / актив", color = palette.buttonInk, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 16.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(palette.button).clickable {
-            editId = ""
-        }.padding(14.dp))
-        Text("Перевод между счетами", color = palette.ink, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(palette.card).clickable { transfer = true }.padding(14.dp))
-        Text("Кредиты", color = palette.ink, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 12.dp))
+        if (ledger.credits.any { !it.closed })
+            Text("Кредиты", color = palette.ink, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 12.dp))
         ledger.credits.filterNot { it.closed }.forEach { credit ->
             val debt = ru.familybudget.core.credit.Credits.outstanding(credit, ledger.operations, today)
             Column(Modifier.fillMaxWidth().padding(bottom = 4.dp).clip(RoundedCornerShape(16.dp)).background(palette.card)) {
@@ -183,6 +149,21 @@ fun AccountsTabBody(
             }
         }
         TextButton(onClick = { onCredit(null) }) { Text("Добавить кредит") }
+        Text("Добавить счёт / актив", color = palette.buttonInk, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 16.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(palette.button).clickable {
+            revalue = false; editId = ""
+        }.padding(14.dp))
+        Text("Перевод между счетами", color = palette.ink, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(palette.card).clickable { transfer = true }.padding(14.dp))
+        if (accounts.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth()) {
+                listOf("Переоценка", "Редактирование").forEach { action ->
+                    if (action != "Переоценка" || assets.isNotEmpty()) {
+                        TextButton(onClick = { picker = action }, modifier = Modifier.weight(1f)) {
+                            Text(action, color = palette.ink)
+                        }
+                    }
+                }
+            }
+        }
         val archivedAccounts = ledger.accounts.filter { it.archived }
         if (archivedAccounts.isNotEmpty()) {
             var showArchive by rememberSaveable { mutableStateOf(false) }
@@ -223,11 +204,27 @@ fun AccountsTabBody(
         if (events.size > limit) TextButton(onClick = { limit += 30 }) { Text("Показать ещё") }
         Spacer(Modifier.height(24.dp))
     })
+    picker?.let { action ->
+        val valuation = action == "Переоценка"
+        AlertDialog(onDismissRequest = { picker = null }, title = { Text(action) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    (if (valuation) assets else accounts).forEach { item ->
+                        TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                            revalue = valuation
+                            editId = item.id
+                            picker = null
+                        }) { Text(item.name + " · " + bucketLabel(item.capitalBucket)) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { picker = null }) { Text("Закрыть") } })
+    }
     val edit = if (editId == "") Account("", "", CapitalGroup.ACCOUNTS, null, null, "RUB", 0,
         Ru.earliestDay(), null, false, capitalBucket = CapitalBucket.CASH) else accounts.find { it.id == editId }
     edit?.let { account ->
         AccountDialog(
-            source = account,
+            source = account, startValuation = revalue,
             onCancelPurchase = { id -> onToggle(id, false); undo = id; editId = null },
             ledger = ledger,
             onValue = { onValue(it); editId = null },
@@ -254,11 +251,10 @@ private fun AccountRow(account: Account, balance: Long, palette: ru.familybudget
     ) {
         CategoryIconBadge(account.iconKey, account.colorIdx, size = 34.dp)
         Column(Modifier.weight(1f).padding(start = 10.dp)) {
-            Text(account.name, color = palette.ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(bucketLabel(account.capitalBucket), color = palette.muted, fontSize = 12.sp)
+            Text(account.name, color = palette.ink, fontWeight = FontWeight.SemiBold)
+            Text(Kopecks(balance).formatRub(), color = if (balance < 0) palette.negative else palette.ink, fontWeight = FontWeight.Bold)
         }
         if (account.capitalBucket == CapitalBucket.CASH) Checkbox(account.showOnExpenses, onShow)
-        Text(Kopecks(balance).formatRub(), color = if (balance < 0) Color(0xFFC62828) else palette.ink, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -268,7 +264,7 @@ internal fun exactAmount(raw: String): Long? = if (raw.matches(Regex("-?[0-9]{1,
     runCatching { raw.replace(',', '.').toBigDecimal().movePointRight(2).longValueExact() }.getOrNull() else null
 
 @Composable
-internal fun AccountDialog(ledger: Ledger, onCancelPurchase: (String) -> Unit, onValue: (ValuationDraft) -> Unit, source: Account, onDismiss: () -> Unit, onSave: (Account) -> Unit, onArchive: (() -> Unit)? = null, buyFrom: String? = null, buyAmount: Long = 0L) {
+internal fun AccountDialog(ledger: Ledger, onCancelPurchase: (String) -> Unit, onValue: (ValuationDraft) -> Unit, source: Account, onDismiss: () -> Unit, onSave: (Account) -> Unit, onArchive: (() -> Unit)? = null, buyFrom: String? = null, buyAmount: Long = 0L, startValuation: Boolean = false) {
     val palette = LocalPalette.current
     var name by rememberSaveable { mutableStateOf(source.name) }
     var bank by rememberSaveable { mutableStateOf(source.bank.orEmpty()) }
@@ -285,7 +281,7 @@ internal fun AccountDialog(ledger: Ledger, onCancelPurchase: (String) -> Unit, o
     val asset = bucket != CapitalBucket.CASH
     val buying = buyFrom != null
     val previous = ledger.operations.filter { it.accountId == source.id && it.shareBp() != null }.maxWithOrNull(compareBy({ it.date }, { it.recordedAt }, { it.id }))
-    var update by rememberSaveable { mutableStateOf(false) }
+    var update by rememberSaveable { mutableStateOf(startValuation) }
     val valuing = asset && (fresh || update)
     var full by rememberSaveable { mutableStateOf(editableAmount(if (buying) buyAmount else previous?.amountKopecks ?: Balances.balanceAt(source.id, LocalDate.now(), ledger.accounts, ledger.snapshots, ledger.operations))) }
     var share by rememberSaveable { mutableStateOf(editableAmount((previous?.shareBp() ?: 10000).toLong())) }

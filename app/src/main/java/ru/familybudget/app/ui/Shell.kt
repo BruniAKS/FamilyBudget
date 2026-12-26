@@ -284,7 +284,7 @@ private fun BudgetBar(selected: Int, onSelect: (Int) -> Unit) {
         "Меню" to Icons.Outlined.Menu,
     )
     BoxWithConstraints(Modifier.fillMaxWidth().background(palette.nav).navigationBarsPadding()) {
-        val showNames = maxWidth.value / LocalDensity.current.fontScale >= 300f
+        val labelSize = (maxWidth.value / 30f / LocalDensity.current.fontScale).coerceIn(8f, 11f)
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp)) {
             items.forEachIndexed { index, (label, icon) ->
                 val on = selected == index
@@ -295,9 +295,10 @@ private fun BudgetBar(selected: Int, onSelect: (Int) -> Unit) {
                     verticalArrangement = Arrangement.Center) {
                     Box(Modifier.size(54.dp, 30.dp).clip(RoundedCornerShape(16.dp))
                         .background(if (on) palette.navSelected else palette.nav), contentAlignment = Alignment.Center) {
-                        Icon(icon, if (showNames) null else label, tint = ink, modifier = Modifier.size(22.dp))
+                        Icon(icon, null, tint = ink, modifier = Modifier.size(22.dp))
                     }
-                    if (showNames) Text(label, color = ink, fontSize = 11.sp, lineHeight = 15.sp,
+                    Text(label, color = ink, fontSize = labelSize.sp, lineHeight = (labelSize + 3).sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
                 }
             }

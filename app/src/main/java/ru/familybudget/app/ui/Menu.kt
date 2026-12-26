@@ -79,6 +79,7 @@ import ru.familybudget.app.data.AppLanguage
 import ru.familybudget.app.data.BackupManager
 import ru.familybudget.app.data.BudgetMode
 import ru.familybudget.app.data.BudgetRepository
+import ru.familybudget.app.data.PanelMode
 import ru.familybudget.app.data.ButtonShape
 import ru.familybudget.app.data.CurrencyOption
 import ru.familybudget.app.data.Ledger
@@ -118,15 +119,13 @@ fun MenuRoute(
             modifier = Modifier.padding(vertical = 8.dp))
         MenuBlockHeader("Управление")
         MenuBlockCard {
-            MenuNavRow(Icons.Outlined.GridView, "Статьи расходов", onClick = onCategories)
+            MenuNavRow(Icons.Outlined.GridView, "Статьи расходов и доходов", onClick = onCategories)
             MenuNavRow(Icons.Outlined.Autorenew, "Автоплатежи", onClick = onAutopay)
             MenuNavRow(Icons.Outlined.Percent, "Счета и кредиты", onClick = onAccounts)
-            MenuNavRow(Icons.Outlined.BarChart, "Графики", onClick = onCharts)
         }
         MenuBlockHeader("Настройки")
         MenuBlockCard {
             if (!LocalSplit.current) MenuNavRow(Icons.Outlined.Palette, "Оформление", onClick = onStyle)
-            MenuNavRow(Icons.Outlined.Tune, "Параметры учёта", onClick = onAccountingParams)
             MenuNavRow(Icons.Outlined.FileDownload, "Импорт выписки", onClick = onImport)
             MenuNavRow(Icons.Outlined.Backup, "Резервные копии и экспорт", onClick = onBackups)
             MenuNavRow(Icons.Outlined.Settings, "Настройки приложения", onClick = onSettings)
@@ -152,6 +151,8 @@ private fun AppearanceControls(title: Boolean = true) {
     val palette = LocalPalette.current
     if (title) Text("Оформление", color = palette.ink, fontWeight = FontWeight.SemiBold,
         fontSize = 22.sp, modifier = Modifier.padding(vertical = 6.dp))
+    MenuBlockHeader("Панели на широком экране")
+    SegmentedToggleRow(listOf(PanelMode.AUTO to "Авто", PanelMode.SINGLE to "Одна", PanelMode.DOUBLE to "Две"), LocalPanelMode.current) { vm.setPanels(it) }
     MenuBlockHeader("Тема")
     SegmentedToggleRow(listOf(ThemeMode.LIGHT to "Светлая", ThemeMode.DARK to "Тёмная", ThemeMode.SYSTEM to "Системная"), theme) {
         vm.setAppearance(it, false)
@@ -270,6 +271,7 @@ class NewSettingsViewModel @Inject constructor(
     val theme = settings.theme
     val amoledBlack = settings.amoledBlack
     val fontScale = settings.fontScale
+    fun setPanels(mode: PanelMode) = viewModelScope.launch { settings.setPanelMode(mode) }
     val buttonShape = settings.buttonShape
     val soundsEnabled = settings.soundsEnabled
     val currency = settings.currency

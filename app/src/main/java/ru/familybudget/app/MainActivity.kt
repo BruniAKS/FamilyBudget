@@ -32,9 +32,10 @@ class MainActivity : ComponentActivity() {
             val amoledBlack by vm.settings.amoledBlack.collectAsState(false)
             val buttonShape by vm.settings.buttonShape.collectAsState(ButtonShape.SQUARE)
             val ledger by vm.session.ledger.collectAsState()
+            val panels by vm.settings.panelMode.collectAsState(ru.familybudget.app.data.PanelMode.AUTO)
             BudgetTheme(mode, fontScale, amoledBlack, buttonShape) {
                 if (!ledger.ready) ru.familybudget.app.ui.StatusPane(ledger.loadFailed, vm.session::retry)
-                else BudgetRoot(occurrence)
+                else androidx.compose.runtime.CompositionLocalProvider(ru.familybudget.app.ui.LocalPanelMode provides panels) { BudgetRoot(occurrence) }
             }
         }
     }

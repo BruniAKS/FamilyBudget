@@ -176,8 +176,7 @@ fun MoneyTabRoute(
     val preferred = if (kind == OperationType.INCOME) incomeDefault else expenseDefault
     var active by rememberSaveable(kind) { mutableStateOf<String?>(null) }
     var expression by rememberSaveable(kind) { mutableStateOf("") }
-    var comment by rememberSaveable(kind) { mutableStateOf("") }
-    var saved by rememberSaveable(kind) { mutableStateOf<String?>(null) }
+    val comment = ""
     var repayment by remember { mutableStateOf<Pair<Long, String>?>(null) }
     val loans = ledger.credits.filter { !it.closed && ru.familybudget.core.credit.Credits.outstanding(it, ledger.operations, LocalDate.now()) > 0 }
     var buying by rememberSaveable { mutableStateOf<CapitalBucket?>(null) }
@@ -229,14 +228,12 @@ fun MoneyTabRoute(
             invest = true
         } else {
             vm.save(kind, amount, categoryId, accountId, comment) {
-                saved = it
                 expression = ""
-                comment = ""
             }
         }
     }
     MoneyTabBody(
-        ledger, kind, active, expression, comment, saved,
+        ledger, kind, active, expression,
         onReports = onReports,
         onActive = { active = it },
         onKey = { key ->
@@ -253,11 +250,9 @@ fun MoneyTabRoute(
                 evaluated = false
             }
         },
-        onComment = { comment = it },
         onCategory = pick,
-        onUndo = { saved?.let { vm.remove(it) }; saved = null },
         onOpen = onOpen,
-        onDelete = { id -> vm.remove(id); onMessage("Удалено") },
+        onDelete = { id -> vm.remove(id) },
         onDate = { dateFor = it },
         onPhoto = { photoFor = it },
         onAll = { all = true },
@@ -276,9 +271,7 @@ fun MoneyTabRoute(
                     buying = null
                     if (id == null) onMessage("Покупка не сохранена. Проверьте счёт.")
                     else {
-                        saved = id
                         expression = ""
-                        comment = ""
                         active = draft.payer
                         onMessage("Покупка сохранена · " + draft.asset.name)
                     }
@@ -291,14 +284,11 @@ fun MoneyTabRoute(
         if (op != null && value != null) PurchaseConfirmation(ledger, value, op, { purchaseId = null }) {
             vm.remove(id)
             purchaseId = null
-            saved = null
         }
     }
     repayment?.let { (amount, source) ->
         CreditPaymentDialog(ledger, loans, amount, source, comment, { repayment = null }) {
-            saved = it
             expression = ""
-            comment = ""
         }
     }
     if (invest) {
@@ -326,9 +316,7 @@ fun MoneyTabRoute(
                     val amount = AmountExpr.evaluateKopecks(expression)
                     if (from != null && to != null && amount != null && amount > 0) {
                         vm.withdraw(amount, from, to, comment) {
-                            saved = it
                             expression = ""
-                            comment = ""
                         }
                     }
                     invest = false
@@ -385,7 +373,7 @@ fun MoneyTabPreview(kind: OperationType, negative: Boolean = false) {
             if (index == 0) account.copy(openingBalanceKopecks = -48_497_00) else account
         },
     )
-    MoneyTabBody(ledger, kind, ledger.accounts.firstOrNull()?.id, "", "", null, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
+    MoneyTabBody(ledger, kind, ledger.accounts.firstOrNull()?.id, "", {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
 }
 
 @Composable
@@ -394,14 +382,10 @@ fun MoneyTabBody(
     kind: OperationType,
     activeId: String?,
     expression: String,
-    comment: String,
-    savedId: String?,
     onReports: () -> Unit,
     onActive: (String) -> Unit,
     onKey: (String) -> Unit,
-    onComment: (String) -> Unit,
     onCategory: (String) -> Unit,
-    onUndo: () -> Unit,
     onOpen: (String) -> Unit,
     onDelete: (String) -> Unit,
     onDate: (String) -> Unit,
@@ -414,7 +398,6 @@ fun MoneyTabBody(
     val today = LocalDate.now()
     val accounts = visibleAccounts(ledger)
     val amount = AmountExpr.evaluateKopecks(expression)
-    val ready = amount != null && amount > 0
     val ck = if (kind == OperationType.INCOME) CategoryKind.INCOME else CategoryKind.EXPENSE
     val kindCategories = ledger.categories.filter { !it.archived && it.kind == ck }
     val quick = CategoryRank.quick(kindCategories, ledger.operations, ck, 8)
@@ -473,9 +456,6 @@ fun MoneyTabBody(
             }
         }
         Keypad(kind == OperationType.INCOME, onKey)
-        if (ready && !unfinished) {
-            FinanceField("Комментарий", comment, hint = "Добавить") { onComment(it) }
-        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Выберите статью", color = palette.ink, fontWeight = FontWeight.SemiBold,
                 fontSize = 15.sp, modifier = Modifier.weight(1f))
@@ -493,12 +473,6 @@ fun MoneyTabBody(
                     }
                 }
                 repeat(columns - row.size) { Box(Modifier.weight(1f)) }
-            }
-        }
-        if (savedId != null) {
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(16.dp)).background(palette.amountBg).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Сохранено", color = palette.ink, fontWeight = FontWeight.Bold)
-                TextButton(onClick = onUndo) { Text("Отменить", color = palette.ink) }
             }
         }
     }, secondary = {
@@ -526,10 +500,10 @@ fun MoneyTabBody(
                         CategoryIconBadge(asset?.iconKey, asset?.colorIdx, size = 32.dp)
                         Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                             Text(asset?.name ?: op.comment, color = palette.ink, fontWeight = FontWeight.Bold)
-                            Text("Имущество · " + payer?.name.orEmpty(), color = palette.muted, fontSize = 12.sp)
+                            Text(payer?.name.orEmpty(), color = palette.muted, fontSize = 12.sp)
+                            Text(Kopecks(op.amountKopecks).formatRub(), color = palette.ink)
                         }
-                        Text(Kopecks(op.amountKopecks).formatRub(), color = palette.ink)
-                        Icon(Icons.Outlined.Delete, "Удалить покупку", tint = palette.negative, modifier = Modifier.padding(start = 8.dp))
+                    Icon(Icons.Outlined.Delete, "Удалить покупку", tint = palette.negative, modifier = Modifier.padding(start = 8.dp))
                     }
                 } else MoneyRow(op, ledger, kind, onOpen, onDelete, onDate, onPhoto)
             }
@@ -586,7 +560,7 @@ internal fun CalcKey(key: String, modifier: Modifier, income: Boolean = false, o
 private fun Keypad(income: Boolean, onKey: (String) -> Unit) {
     Column(Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf("789÷", "456×", "123−", ",0=+").forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (LocalSplit.current) 3.dp else 7.dp)) {
                 row.forEach { key -> CalcKey(key.toString(), Modifier.weight(1f), income, onKey) }
             }
         }
@@ -605,11 +579,11 @@ private fun MoneyRow(
 ) {
     val palette = LocalPalette.current
     var open by remember(op.id) { mutableStateOf(false) }
-    val shift by androidx.compose.animation.core.animateDpAsState(if (open) (-220).dp else 0.dp, label = "swipe")
+    val shift by androidx.compose.animation.core.animateDpAsState(if (open) (-204).dp else 0.dp, label = "swipe")
     val category = ledger.categories.firstOrNull { it.id == op.categoryId }
     val photos = ledger.attachments[op.id].orEmpty()
-    val large = LocalDensity.current.fontScale >= 1.4f
-    Box(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(bottom = 4.dp)) {
+    val large = LocalSplit.current || LocalDensity.current.fontScale >= 1.4f
+    Box(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(bottom = 4.dp).clip(RoundedCornerShape(0.dp))) {
         Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             ActionBubble(Color(0xFFF0C14A), Icons.Outlined.PhotoCamera, "Фото") { onPhoto(op.id) }
             ActionBubble(Color(0xFF1E8E4E), Icons.Outlined.Edit, "Править") { onOpen(op.id) }
