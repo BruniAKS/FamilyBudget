@@ -231,7 +231,6 @@ fun MoneyTabRoute(
         onPhoto = { photoFor = it },
         onAll = { all = true },
         onSearch = { search = true },
-        onBuy = { if (active == null) onMessage("Сначала выберите денежный счёт") else buying = it },
         onPurchase = { purchaseId = it },
     )
     buying?.let { bucket ->
@@ -312,6 +311,10 @@ fun MoneyTabRoute(
             ledger, kind,
             onDismiss = { all = false },
             onPick = { all = false; pick(it) },
+            onBuy = { bucket ->
+                all = false
+                if (active == null) onMessage("Сначала выберите денежный счёт") else buying = bucket
+            },
             onCreate = { name, k -> vm.createCategory(name, k) },
         )
     }
@@ -372,7 +375,6 @@ fun MoneyTabBody(
     onPhoto: (String) -> Unit,
     onAll: () -> Unit,
     onSearch: () -> Unit,
-    onBuy: (CapitalBucket) -> Unit = {},
     onPurchase: (String) -> Unit = {},
 ) {
     val palette = LocalPalette.current
@@ -443,20 +445,6 @@ fun MoneyTabBody(
         Keypad(kind == OperationType.INCOME, onKey)
         if (ready) {
             OutlinedTextField(comment, onComment, label = { Text("Комментарий") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true)
-        }
-        if (kind == OperationType.EXPENSE) {
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(CapitalBucket.PROPERTY, CapitalBucket.MOVABLE).forEach { bucket ->
-                    val home = bucket == CapitalBucket.PROPERTY
-                    Row(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(palette.card)
-                        .clickable { onBuy(bucket) }.padding(horizontal = 8.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        CategoryIconBadge(if (home) "home" else "car", if (home) 0 else 5, size = 28.dp)
-                        Text(if (home) "Недвижимость" else "Движимое имущество", color = palette.ink,
-                            modifier = Modifier.padding(start = 6.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
         }
         val groupName: (Category) -> String? = { c -> c.groupId?.let { gid -> ledger.categoryGroups.firstOrNull { it.id == gid && !it.archived }?.name } }
         if (ledger.ready && kindCategories.isEmpty()) {
@@ -639,6 +627,7 @@ private fun AllCategoriesSheet(
     kind: OperationType,
     onDismiss: () -> Unit,
     onPick: (String) -> Unit,
+    onBuy: (CapitalBucket) -> Unit,
     onCreate: (String, CategoryKind) -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -688,6 +677,22 @@ private fun AllCategoriesSheet(
                                 Text(c.name, color = palette.ink, modifier = Modifier.padding(start = 10.dp))
                             }
                         }
+                    }
+                }
+            }
+            if (kind == OperationType.EXPENSE) {
+                Text("Покупка имущества", color = palette.muted, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+                listOf(CapitalBucket.PROPERTY, CapitalBucket.MOVABLE).forEach { bucket ->
+                    val home = bucket == CapitalBucket.PROPERTY
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(14.dp))
+                            .background(palette.page).clickable { onBuy(bucket) }.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CategoryIconBadge(if (home) "home" else "car", if (home) 0 else 5, size = 28.dp)
+                        Text(if (home) "Недвижимость" else "Движимое имущество", color = palette.ink,
+                            modifier = Modifier.padding(start = 10.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
