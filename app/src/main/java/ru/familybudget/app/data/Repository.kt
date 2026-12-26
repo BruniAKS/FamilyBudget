@@ -1,5 +1,7 @@
 package ru.familybudget.app.data
 
+import ru.familybudget.core.balance.shareBp
+
 import ru.familybudget.core.exporting.ImportedTableRow
 
 import androidx.room.withTransaction
@@ -170,6 +172,7 @@ class BudgetRepository @Inject constructor(
         }
         markOperationDeleted(op, true)
         op.linkedOperationId?.let { linked -> dao.operation(linked)?.let { markOperationDeleted(it, true) } }
+        updatePurchaseCard(op, true)
     }
 
     suspend fun restoreOperation(id: String): Unit = db.withTransaction {
@@ -179,6 +182,23 @@ class BudgetRepository @Inject constructor(
         }
         markOperationDeleted(op, false)
         op.linkedOperationId?.let { linked -> dao.operation(linked)?.let { markOperationDeleted(it, false) } }
+        updatePurchaseCard(op, false)
+    }
+
+    // A card created by the purchase disappears with it only when no other records depend on it.
+    private suspend fun updatePurchaseCard(op: OperationEntity, deleted: Boolean) {
+        val linked = op.linkedOperationId?.let { dao.operation(it) } ?: return
+        val valuation = if (op.type == OperationType.CAPITAL.name) op else linked
+        val payment = if (valuation.id == op.id) linked else op
+        if (ru.familybudget.core.balance.purchaseFor(valuation.accountId, listOf(valuation.toDomain(), payment.toDomain())) == null) return
+        val card = dao.account(valuation.accountId) ?: return
+        if (deleted && (dao.operations().any { it.toAccountId == card.id || (it.accountId == card.id && it.toDomain().shareBp() == null) } ||
+            dao.linesAll().any { it.accountId == card.id })) return
+        if (card.deleted != deleted) {
+            val changed = card.copy(deleted = deleted, updatedAt = now())
+            dao.insertAccounts(listOf(changed))
+            sync.pushAccount(changed)
+        }
     }
 
     private suspend fun markOperationDeleted(op: OperationEntity, deleted: Boolean) {
@@ -922,13 +942,15 @@ class BudgetRepository @Inject constructor(
         groupId = groupId, iconKey = iconKey, colorIdx = colorIdx,
     )
 
-    suspend fun valueAsset(asset: Account, full: Long, bp: Int, date: LocalDate, payer: String?, price: Long) {
-        db.withTransaction {
+    suspend fun valueAsset(asset: Account, full: Long, bp: Int, date: LocalDate, payer: String?, price: Long): String {
+        return db.withTransaction {
             val fresh = asset.id.isBlank()
             val id = if (fresh) Ids.new() else asset.id
             if (fresh) saveAccount(asset.copy(id = id, openingDate = date, openingBalanceKopecks = 0, valuationDate = date))
             else saveAccount(asset.copy(valuationDate = maxOf(asset.valuationDate ?: date, date)))
             val paymentId = if (fresh && payer != null && price > 0) {
+                val account = requireNotNull(dao.account(payer))
+                require(!account.deleted && !account.archived && account.resolvedBucket() == ru.familybudget.core.model.CapitalBucket.CASH)
                 saveManual(null, OperationType.TRANSFER, price, TransferDirection.OUT, null, payer, null,
                     null, date, "Покупка · " + asset.name)
             } else null
@@ -941,6 +963,7 @@ class BudgetRepository @Inject constructor(
                     sync.pushOperation(linked)
                 }
             }
+            paymentId ?: valuationId
         }
     }
 

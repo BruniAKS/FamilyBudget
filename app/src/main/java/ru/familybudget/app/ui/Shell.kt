@@ -256,7 +256,7 @@ private fun MainPager(
         when (index) {
             0 -> MoneyTabRoute(ru.familybudget.core.model.OperationType.EXPENSE, { onReports(ru.familybudget.core.model.OperationType.EXPENSE) }, onOpen, onMessage)
             1 -> MoneyTabRoute(ru.familybudget.core.model.OperationType.INCOME, { onReports(ru.familybudget.core.model.OperationType.INCOME) }, onOpen, onMessage, onBorrow)
-            2 -> AccountsTabRoute(onMessage)
+            2 -> AccountsTabRoute(onMessage, onCredit)
             3 -> CapitalRoute(onAccounts = { onPage(2) }, onCredit = onCredit)
             else -> MenuRoute(onSettings = onAppSettings, onAccountingParams = onSettings, onBackups = onBackups)
         }

@@ -38,3 +38,35 @@ fun purchaseFor(assetId: String, operations: List<Operation>): Pair<Operation, O
         ?: return null
     return valuation to payment
 }
+
+// A payment is counted once, on its cash side. The paired valuation never enters spending.
+fun List<Operation>.purchasePayments(): Map<String, Operation> {
+    val index = associateBy { it.id }
+    return mapNotNull { payment ->
+        if (payment.status != OperationStatus.POSTED || payment.type != OperationType.TRANSFER ||
+            payment.direction != TransferDirection.OUT || payment.toAccountId != null) return@mapNotNull null
+        val valuation = index[payment.linkedOperationId] ?: return@mapNotNull null
+        if (valuation.linkedOperationId != payment.id || valuation.status != OperationStatus.POSTED ||
+            valuation.shareBp() == null) return@mapNotNull null
+        payment.id to valuation
+    }.toMap()
+}
+
+data class Spending(val ordinary: Long, val property: Long) {
+    val total: Long get() = Math.addExact(ordinary, property)
+    fun average(days: Long): Long {
+        require(days > 0)
+        return ordinary.toBigDecimal().divide(days.toBigDecimal(), 0, java.math.RoundingMode.HALF_UP).longValueExact()
+    }
+}
+
+fun List<Operation>.spending(purchases: Map<String, Operation>): Spending {
+    var ordinary = 0L
+    var property = 0L
+    for (op in this) {
+        if (op.status != OperationStatus.POSTED) continue
+        if (op.type == OperationType.EXPENSE) ordinary = Math.addExact(ordinary, op.amountKopecks)
+        else if (op.id in purchases) property = Math.addExact(property, op.amountKopecks)
+    }
+    return Spending(ordinary, property)
+}

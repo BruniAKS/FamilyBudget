@@ -1,5 +1,8 @@
 package ru.familybudget.app.ui
 
+import ru.familybudget.core.balance.purchasePayments
+import ru.familybudget.core.balance.spending
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -156,10 +159,15 @@ internal data class Bucket(
 
 internal fun buildBuckets(ledger: Ledger, ops: List<Operation>, byGroup: Boolean): List<Bucket> {
     val map = LinkedHashMap<String, Bucket>()
+    val purchases = ledger.operations.purchasePayments()
     ops.forEach { op ->
         val cat = ledger.categories.firstOrNull { it.id == op.categoryId }
         val grp = if (byGroup) cat?.groupId?.let { gid -> ledger.categoryGroups.firstOrNull { it.id == gid } } else null
+        val asset = purchases[op.id]?.let { value -> ledger.accounts.find { it.id == value.accountId } }
         val b = when {
+            op.id in purchases && asset?.capitalBucket == ru.familybudget.core.model.CapitalBucket.PROPERTY ->
+                Bucket("asset:home", "Недвижимость", "home", 0, null, 0L)
+            op.id in purchases -> Bucket("asset:movable", "Движимое имущество", "car", 5, null, 0L)
             grp != null -> Bucket("g:${grp.id}", grp.name, grp.iconKey, grp.colorIdx, grp.id, 0L)
             cat != null -> Bucket("c:${cat.id}", cat.name, cat.iconKey, cat.colorIdx, null, 0L)
             else -> Bucket("none", "—", "star", 0, null, 0L)
@@ -251,16 +259,18 @@ private fun ReportPage(
         2 -> LocalDate.of(month.year, 1, 1) to LocalDate.of(month.year, 12, 31)
         else -> Periods.budgetMonth(month, startDay)
     }
+    val purchases = remember(ledger.operations) { ledger.operations.purchasePayments() }
     val allOps = ledger.operations.filter {
-        it.status == OperationStatus.POSTED && it.type == kind && !it.externalFunding() && !it.date.isBefore(range.first) && !it.date.isAfter(range.second) &&
+        it.status == OperationStatus.POSTED && (it.type == kind || (kind == OperationType.EXPENSE && it.id in purchases)) && !it.externalFunding() && !it.date.isBefore(range.first) && !it.date.isAfter(range.second) &&
             (accountId == null || it.accountId == accountId)
     }
     val drillGroup = ledger.categoryGroups.firstOrNull { it.id == drill }
     val ops = if (drillGroup != null) {
         allOps.filter { op -> ledger.categories.firstOrNull { it.id == op.categoryId }?.groupId == drillGroup.id }
     } else allOps
-    val total = ops.sumOf { it.amountKopecks }
-    val days = java.time.temporal.ChronoUnit.DAYS.between(range.first, range.second).coerceAtLeast(1)
+    val spending = ops.spending(purchases)
+    val total = if (kind == OperationType.EXPENSE) spending.total else ops.sumOf { it.amountKopecks }
+    val days = java.time.temporal.ChronoUnit.DAYS.between(range.first, range.second) + 1L
     val buckets = buildBuckets(ledger, ops, drillGroup == null)
 
     Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -299,7 +309,10 @@ private fun ReportPage(
     }
     val head = if (drillGroup != null) "Группа: " else if (kind == OperationType.INCOME) "Собственные доходы: " else "Всего потрачено: "
     Text(head + Kopecks(total).formatRub(), color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
-    Text("среднее: ${Kopecks(total / days).formatRub()} в день", color = palette.muted, fontSize = 13.sp)
+    if (kind == OperationType.EXPENSE) {
+        if (spending.property > 0) Text("В том числе имущество · " + Kopecks(spending.property).formatRub(), color = palette.ink)
+        Text("В среднем за день без имущества · " + Kopecks(spending.average(days)).formatRub(), color = palette.muted, fontSize = 13.sp)
+    } else Text("В среднем за день · " + Kopecks(total / days).formatRub(), color = palette.muted, fontSize = 13.sp)
     Donut(buckets, total, buckets.firstOrNull()?.name ?: "")
     BucketList(buckets, total) { b -> drill = b.groupId }
 }

@@ -1,5 +1,8 @@
 package ru.familybudget.app.ui
 
+import ru.familybudget.core.balance.purchasePayments
+import ru.familybudget.core.balance.spending
+
 import ru.familybudget.core.money.editableAmount
 
 import android.graphics.BitmapFactory
@@ -90,6 +93,7 @@ import ru.familybudget.core.model.CategoryKind
 import ru.familybudget.core.model.Operation
 import ru.familybudget.core.model.OperationStatus
 import ru.familybudget.core.model.OperationType
+import ru.familybudget.core.model.CapitalBucket
 import ru.familybudget.core.money.AmountExpr
 import ru.familybudget.core.money.Kopecks
 import ru.familybudget.core.money.formatRub
@@ -114,6 +118,13 @@ class MoneyTabViewModel @Inject constructor(
             settings.setLastSpendAccount(accountId)
             onDone(id)
         }
+    }
+    fun buy(v: ValuationDraft, done: (String?) -> Unit) = viewModelScope.launch {
+        val id = try {
+            repository.valueAsset(v.asset, v.full, v.bp, v.date, v.payer, v.price)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { null }
+        done(id)
     }
     fun withdraw(amount: Long, investmentId: String, targetId: String, comment: String, onDone: (String) -> Unit) {
         viewModelScope.launch {
@@ -151,6 +162,8 @@ fun MoneyTabRoute(
     var saved by remember(kind) { mutableStateOf<String?>(null) }
     var repayment by remember { mutableStateOf<Pair<Long, String>?>(null) }
     val loans = ledger.credits.filter { !it.closed && ru.familybudget.core.credit.Credits.outstanding(it, ledger.operations, LocalDate.now()) > 0 }
+    var buying by remember { mutableStateOf<CapitalBucket?>(null) }
+    var purchaseId by remember { mutableStateOf<String?>(null) }
     var invest by remember { mutableStateOf(false) }
     var photoFor by remember { mutableStateOf<String?>(null) }
     var dateFor by remember { mutableStateOf<String?>(null) }
@@ -218,7 +231,39 @@ fun MoneyTabRoute(
         onPhoto = { photoFor = it },
         onAll = { all = true },
         onSearch = { search = true },
+        onBuy = { if (active == null) onMessage("Сначала выберите денежный счёт") else buying = it },
+        onPurchase = { purchaseId = it },
     )
+    buying?.let { bucket ->
+        val source = active ?: return@let
+        val home = bucket == CapitalBucket.PROPERTY
+        AccountDialog(ledger = ledger, onCancelPurchase = {}, onSave = {},
+            source = Account("", comment.trim(), CapitalGroup.PROPERTY, null, null, "RUB", 0, LocalDate.now(), null, false,
+                showOnExpenses = false, iconKey = if (home) "home" else "car", colorIdx = if (home) 0 else 5, capitalBucket = bucket),
+            buyFrom = source, buyAmount = AmountExpr.evaluateKopecks(expression)?.takeIf { it > 0 } ?: 0L,
+            onDismiss = { buying = null }, onValue = { draft ->
+                vm.buy(draft) { id ->
+                    buying = null
+                    if (id == null) onMessage("Покупка не сохранена. Проверьте счёт.")
+                    else {
+                        saved = id
+                        expression = ""
+                        comment = ""
+                        active = draft.payer
+                        onMessage("Покупка сохранена · " + draft.asset.name)
+                    }
+                }
+            })
+    }
+    purchaseId?.let { id ->
+        val op = ledger.operations.find { it.id == id }
+        val value = ledger.operations.find { it.id == op?.linkedOperationId }
+        if (op != null && value != null) PurchaseConfirmation(ledger, value, op, { purchaseId = null }) {
+            vm.remove(id)
+            purchaseId = null
+            saved = null
+        }
+    }
     repayment?.let { (amount, source) ->
         CreditPaymentDialog(ledger, loans, amount, source, comment, { repayment = null }) {
             saved = it
@@ -327,6 +372,8 @@ fun MoneyTabBody(
     onPhoto: (String) -> Unit,
     onAll: () -> Unit,
     onSearch: () -> Unit,
+    onBuy: (CapitalBucket) -> Unit = {},
+    onPurchase: (String) -> Unit = {},
 ) {
     val palette = LocalPalette.current
     val today = LocalDate.now()
@@ -336,7 +383,11 @@ fun MoneyTabBody(
     val ck = if (kind == OperationType.INCOME) CategoryKind.INCOME else CategoryKind.EXPENSE
     val kindCategories = ledger.categories.filter { !it.archived && it.kind == ck }
     val quick = CategoryRank.quick(kindCategories, ledger.operations, ck, 6)
-    val ops = ledger.operations.filter { it.status == OperationStatus.POSTED && it.type == kind }
+    val purchasesById = remember(ledger.operations) { ledger.operations.purchasePayments() }
+    val ops = ledger.operations.filter { op ->
+        op.status == OperationStatus.POSTED && (op.type == kind ||
+            (kind == OperationType.EXPENSE && op.id in purchasesById))
+    }
         .sortedWith(compareByDescending<Operation> { it.date }.thenByDescending { it.recordedAt })
     Column(Modifier.fillMaxSize().background(palette.page).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -393,6 +444,20 @@ fun MoneyTabBody(
         if (ready) {
             OutlinedTextField(comment, onComment, label = { Text("Комментарий") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true)
         }
+        if (kind == OperationType.EXPENSE) {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(CapitalBucket.PROPERTY, CapitalBucket.MOVABLE).forEach { bucket ->
+                    val home = bucket == CapitalBucket.PROPERTY
+                    Row(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(palette.card)
+                        .clickable { onBuy(bucket) }.padding(horizontal = 8.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        CategoryIconBadge(if (home) "home" else "car", if (home) 0 else 5, size = 28.dp)
+                        Text(if (home) "Недвижимость" else "Движимое имущество", color = palette.ink,
+                            modifier = Modifier.padding(start = 6.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
         val groupName: (Category) -> String? = { c -> c.groupId?.let { gid -> ledger.categoryGroups.firstOrNull { it.id == gid && !it.archived }?.name } }
         if (ledger.ready && kindCategories.isEmpty()) {
             Text("Нет активных статей. Откройте «Все статьи», чтобы добавить статью.", color = palette.ink)
@@ -444,15 +509,31 @@ fun MoneyTabBody(
         }
         val grouped = ops.groupBy { it.date }
         grouped.forEach { (date, rows2) ->
-            val sum = rows2.sumOf { it.amountKopecks }
+            val spending = rows2.spending(purchasesById)
+            val sum = if (kind == OperationType.EXPENSE) spending.total else rows2.sumOf { it.amountKopecks }
+            val purchases = spending.property
             Text(
                 "${dayTitle(date, today)} · ${if (kind == OperationType.INCOME) "Получено" else "Потрачено"} ${Kopecks(sum).formatRub()}",
                 color = palette.muted,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
             )
+            if (purchases > 0) Text("В том числе имущество · " + Kopecks(purchases).formatRub(), color = palette.muted)
             rows2.forEach { op ->
-                MoneyRow(op, ledger, kind, onOpen, onDelete, onDate, onPhoto)
+                if (op.type == OperationType.TRANSFER) {
+                    val asset = ledger.accounts.find { it.id == purchasesById[op.id]?.accountId }
+                    val payer = ledger.accounts.find { it.id == op.accountId }
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(palette.card)
+                        .clickable { onPurchase(op.id) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CategoryIconBadge(asset?.iconKey, asset?.colorIdx, size = 32.dp)
+                        Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                            Text(asset?.name ?: op.comment, color = palette.ink, fontWeight = FontWeight.Bold)
+                            Text("Имущество · " + payer?.name.orEmpty(), color = palette.muted, fontSize = 12.sp)
+                        }
+                        Text(Kopecks(op.amountKopecks).formatRub(), color = palette.ink)
+                        Icon(Icons.Outlined.Delete, "Удалить покупку", tint = palette.negative, modifier = Modifier.padding(start = 8.dp))
+                    }
+                } else MoneyRow(op, ledger, kind, onOpen, onDelete, onDate, onPhoto)
             }
         }
         SpacerBox()

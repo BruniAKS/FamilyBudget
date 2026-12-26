@@ -355,14 +355,14 @@ private fun CategoryPickRow(name: String, iconKey: String, colorIdx: Int, select
 }
 
 @Composable
-private fun EditRow(label: String, value: String, onClick: () -> Unit) {
+internal fun EditRow(label: String, value: String, onClick: () -> Unit) {
     val palette = LocalPalette.current
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        Text(value, color = palette.muted, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1.5f), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+        Text(value, color = palette.muted, fontSize = 16.sp, modifier = Modifier.weight(1.5f), textAlign = androidx.compose.ui.text.style.TextAlign.End)
         Icon(Icons.Outlined.ChevronRight, null, tint = palette.muted, modifier = Modifier.size(20.dp))
     }
 }

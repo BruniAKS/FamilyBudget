@@ -1,5 +1,8 @@
 package ru.familybudget.app.ui
 
+import ru.familybudget.core.balance.purchasePayments
+import ru.familybudget.core.balance.spending
+
 import android.content.Intent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -423,7 +426,8 @@ private fun ObligationsBlock(ledger: Ledger, month: YearMonth, onCredit: (String
         Text("Обязательства", color = palette.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         val events = ledger.operations.filter { it.date in from..asOf && it.status == OperationStatus.POSTED }
         val earned = events.filter { it.type == OperationType.INCOME }.sumOf { it.ownFlow() }
-        val free = events.sumOf { it.ownFlow() }
+        val spending = events.spending(ledger.operations.purchasePayments())
+        val free = earned - spending.total
         val borrowed = events.filter { it.externalFunding() && (it.creditId != null || it.categoryId == ru.familybudget.core.category.Taxonomy.CREDIT_INCOME) }.sumOf { it.amountKopecks }
         val reserve = events.filter { op ->
             op.categoryId == ru.familybudget.core.category.Taxonomy.INVEST_WITHDRAW ||
@@ -433,7 +437,8 @@ private fun ObligationsBlock(ledger: Ledger, month: YearMonth, onCredit: (String
         val load = if (earned <= 0) "Нет данных" else paid.toBigDecimal().movePointRight(2)
             .divide(earned.toBigDecimal(), 1, java.math.RoundingMode.HALF_UP).toPlainString().replace('.', ',') + "%"
         Text("Свои доходы · " + Kopecks(earned).formatRub(), color = palette.ink)
-        Text("Расходы · " + Kopecks(earned - free).formatRub(), color = palette.ink)
+        Text("Всего потрачено · " + Kopecks(spending.total).formatRub(), color = palette.ink)
+        if (spending.property > 0) Text("В том числе имущество · " + Kopecks(spending.property).formatRub(), color = palette.muted)
         Text("От доходов осталось · " + Kopecks(free).formatRub(), color = palette.ink)
         Text("Из резерва · " + Kopecks(reserve).formatRub(), color = palette.muted)
         Text("Получено в кредит · " + Kopecks(borrowed).formatRub(), color = palette.muted)

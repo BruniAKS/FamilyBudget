@@ -81,11 +81,12 @@ class AccountsTabViewModel @Inject constructor(
 }
 
 @Composable
-fun AccountsTabRoute(onMessage: (String) -> Unit) {
+fun AccountsTabRoute(onMessage: (String) -> Unit, onCredit: (String?) -> Unit) {
     val vm: AccountsTabViewModel = hiltViewModel()
     val ledger by vm.ledger.collectAsState()
     AccountsTabBody(
         ledger,
+        onCredit = onCredit,
         onShow = { id, show -> vm.show(id, show) },
         onSave = { vm.save(it); onMessage("Счёт сохранён") },
         onTransfer = { from, to, amount, date, comment ->
@@ -110,6 +111,7 @@ fun AccountsTabBody(
     onArchive: (String) -> Unit = {},
     onValue: (ValuationDraft) -> Unit = {},
     onToggle: (String, Boolean) -> Unit = { _, _ -> },
+    onCredit: (String?) -> Unit = {},
 ) {
     val palette = LocalPalette.current
     val today = LocalDate.now()
@@ -172,11 +174,27 @@ fun AccountsTabBody(
             edit = Account("", "", CapitalGroup.ACCOUNTS, null, null, "RUB", 0, Ru.earliestDay(), null, false, capitalBucket = CapitalBucket.CASH)
         }.padding(14.dp))
         Text("Перевод между счетами", color = palette.ink, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(palette.card).clickable { transfer = true }.padding(14.dp))
+        Text("Кредиты", color = palette.ink, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 12.dp))
+        ledger.credits.filterNot { it.closed }.forEach { credit ->
+            val debt = ru.familybudget.core.credit.Credits.outstanding(credit, ledger.operations, today)
+            Column(Modifier.fillMaxWidth().padding(bottom = 4.dp).clip(RoundedCornerShape(16.dp)).background(palette.card)) {
+                EditRow(credit.name, Kopecks(debt).formatRub()) { onCredit(credit.id) }
+            }
+        }
+        TextButton(onClick = { onCredit(null) }) { Text("Добавить кредит") }
+        val archivedAccounts = ledger.accounts.filter { it.archived }
+        if (archivedAccounts.isNotEmpty()) {
+            var showArchive by remember { mutableStateOf(false) }
+            TextButton(onClick = { showArchive = !showArchive }) { Text("Архив (" + archivedAccounts.size + ")") }
+            if (showArchive) archivedAccounts.forEach { row ->
+                TextButton(onClick = { onSave(row.copy(archived = false)) }) { Text("Восстановить · " + row.name) }
+            }
+        }
         undo?.let { id ->
             TextButton(onClick = { onToggle(id, true); undo = null }) { Text("Восстановить операцию") }
         }
         val events = ledger.operations.filter { it.status == ru.familybudget.core.model.OperationStatus.POSTED &&
-            (it.type == OperationType.TRANSFER || it.shareBp() != null) }
+            (it.type == OperationType.TRANSFER || (it.shareBp() != null && ledger.accounts.any { a -> a.id == it.accountId })) }
             .sortedByDescending { it.recordedAt }
         fun accountName(id: String?) = ledger.accounts.find { it.id == id }?.let { it.name + " · " + bucketLabel(it.capitalBucket) }
         if (events.isNotEmpty()) Text("Переводы и оценки", color = palette.ink, modifier = Modifier.padding(top = 18.dp))
@@ -244,12 +262,12 @@ internal fun exactAmount(raw: String): Long? = if (raw.matches(Regex("-?[0-9]{1,
     runCatching { raw.replace(',', '.').toBigDecimal().movePointRight(2).longValueExact() }.getOrNull() else null
 
 @Composable
-internal fun AccountDialog(ledger: Ledger, onCancelPurchase: (String) -> Unit, onValue: (ValuationDraft) -> Unit, source: Account, onDismiss: () -> Unit, onSave: (Account) -> Unit, onArchive: (() -> Unit)? = null) {
+internal fun AccountDialog(ledger: Ledger, onCancelPurchase: (String) -> Unit, onValue: (ValuationDraft) -> Unit, source: Account, onDismiss: () -> Unit, onSave: (Account) -> Unit, onArchive: (() -> Unit)? = null, buyFrom: String? = null, buyAmount: Long = 0L) {
     val palette = LocalPalette.current
     var name by remember { mutableStateOf(source.name) }
     var bank by remember { mutableStateOf(source.bank.orEmpty()) }
     var opening by remember { mutableStateOf(editableAmount(source.openingBalanceKopecks)) }
-    var archived by remember { mutableStateOf(source.archived) }
+    val archived = source.archived
     var showOnExpenses by remember { mutableStateOf(source.showOnExpenses) }
     var bucket by remember { mutableStateOf(source.capitalBucket) }
     var iconKey by remember { mutableStateOf(source.iconKey.ifBlank { IconCatalog.defaultIconFor(name.ifBlank { "счёт" }) }) }
@@ -259,28 +277,33 @@ internal fun AccountDialog(ledger: Ledger, onCancelPurchase: (String) -> Unit, o
 
     val fresh = source.id.isBlank()
     val asset = bucket != CapitalBucket.CASH
-    val previous = ledger.operations.filter { it.accountId == source.id && it.shareBp() != null }.maxByOrNull { it.recordedAt }
+    val buying = buyFrom != null
+    val previous = ledger.operations.filter { it.accountId == source.id && it.shareBp() != null }.maxWithOrNull(compareBy({ it.date }, { it.recordedAt }, { it.id }))
     var update by remember { mutableStateOf(false) }
     val valuing = asset && (fresh || update)
-    var full by remember { mutableStateOf(editableAmount(previous?.amountKopecks ?: Balances.balanceAt(source.id, LocalDate.now(), ledger.accounts, ledger.snapshots, ledger.operations))) }
+    var full by remember { mutableStateOf(editableAmount(if (buying) buyAmount else previous?.amountKopecks ?: Balances.balanceAt(source.id, LocalDate.now(), ledger.accounts, ledger.snapshots, ledger.operations))) }
     var share by remember { mutableStateOf(editableAmount((previous?.shareBp() ?: 10000).toLong())) }
     var dateText by remember { mutableStateOf(LocalDate.now().toString()) }
     val date = runCatching { LocalDate.parse(dateText) }.getOrNull()
     val bp = if (bucket == CapitalBucket.RESERVE) 10000 else exactAmount(share)?.takeIf { it in 1..10000 }?.toInt()
     val price = exactAmount(full)?.takeIf { it >= 0 }
     val part = if (price != null && bp != null) shareValue(price, bp) else null
-    var payer by remember { mutableStateOf<String?>(null) }
-    var cost by remember { mutableStateOf("") }
-    val paid = if (cost.isBlank()) part else positiveAmountOrNull(cost)
+    var payer by remember { mutableStateOf(buyFrom) }
+    var choosing by remember { mutableStateOf(false) }
+    var submitted by remember { mutableStateOf(false) }
+    var cost by remember { mutableStateOf(if (buyAmount > 0) editableAmount(buyAmount) else "") }
+    val paid = positiveAmountOrNull(cost)
     val locked = date != null && ledger.snapshots.any { it.date == date && source.id in it.lines }
     val validDate = date != null && date <= LocalDate.now() && (fresh || date >= source.openingDate) && !locked
     FullScreenEditDialog(
-        title = if (source.id.isBlank()) "Новый счёт / актив" else "Счёт / актив",
-        canSave = name.isNotBlank() && (!fresh && !valuing || validDate) &&
+        title = if (buying) "Покупка" else if (source.id.isBlank()) "Новый счёт / актив" else "Счёт / актив",
+        canSave = !submitted && name.isNotBlank() && (!buying || (part ?: 0) > 0) && (!fresh && !valuing || validDate) &&
             (if (valuing) part != null && (payer == null || (paid ?: 0) > 0) else exactAmount(opening) != null),
         onDismiss = onDismiss,
         onDelete = if (source.id.isNotBlank() && onArchive != null) ({ confirmDelete = true }) else null,
         onSave = {
+            if (submitted) return@FullScreenEditDialog
+            submitted = true
             val kopecks = exactAmount(opening) ?: 0L
             val group = when (bucket) {
                 CapitalBucket.MOVABLE, CapitalBucket.PROPERTY -> CapitalGroup.PROPERTY
@@ -304,15 +327,47 @@ internal fun AccountDialog(ledger: Ledger, onCancelPurchase: (String) -> Unit, o
             else onSave(result)
         },
     ) {
-        OutlinedTextField(
-            value = name,
-            onValueChange = { name = it },
-            label = { Text("Название (Депозит, Золото, Карта, Квартира…)") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(12.dp))
-        Row(
+        if (buying) Text(bucketLabel(bucket), color = palette.positive, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
+        FinanceField("Название", name, hint = if (buying) "Что купили?" else "Указать") { name = it }
+        if (!buying && fresh) {
+            var groups by remember { mutableStateOf(false) }
+            EditRow("Раздел", bucketLabel(bucket)) { groups = !groups }
+            if (groups) CapitalBucketSelector(selected = bucket, onSelect = { bucket = it; groups = false })
+        }
+        if (buying) {
+            val cash = ledger.accounts.filter { !it.archived && it.capitalBucket == CapitalBucket.CASH }
+            val selected = cash.find { it.id == payer }
+            EditRow("Списать со счёта", selected?.name ?: "Выбрать") { choosing = !choosing }
+            if (choosing) cash.forEach { a ->
+                val available = Balances.balanceAt(a.id, LocalDate.now(), ledger.accounts, ledger.snapshots, ledger.operations)
+                TextButton(onClick = { payer = a.id; choosing = false }) { Text(a.name + " · " + Kopecks(available).formatRub()) }
+            }
+            FinanceField("Сумма покупки, ₽", cost, true, "Введите сумму") {
+                full = it
+                cost = it
+            }
+            if (selected != null && paid != null) {
+                val balance = Balances.balanceAt(selected.id, LocalDate.now(), ledger.accounts, ledger.snapshots, ledger.operations)
+                Text("После покупки · " + Kopecks(balance - paid).formatRub(), color = palette.ink, modifier = Modifier.padding(12.dp))
+            }
+        }
+        if (fresh || valuing) FinanceField("Дата", dateText) { dateText = it }
+        if ((fresh || valuing) && !validDate) Text("Проверьте дату и зафиксированные остатки", color = palette.negative)
+        if (asset && !fresh) {
+            previous?.let { Text("Полная оценка " + Kopecks(it.amountKopecks).formatRub() + " · " + editableAmount(it.shareBp()!!.toLong()) + "% · " + it.date, color = palette.ink) }
+            TextButton(onClick = { update = !update }) { Text(if (update) "Отменить изменения оценки" else if (bucket == CapitalBucket.RESERVE) "Новая оценка" else "Изменить стоимость и долю") }
+        }
+        if (valuing && !buying) {
+            FinanceField("Полная стоимость, ₽", full, true) { full = it }
+            if (bucket != CapitalBucket.RESERVE) FinanceField("Моя доля, %", share, true) { share = it }
+            if (part != null) Text("В капитале · " + Kopecks(part).formatRub(), color = palette.positive, modifier = Modifier.padding(12.dp))
+            else Text("Проверьте стоимость и долю от 0,01 до 100%", color = palette.negative)
+            if (fresh && !buying) Text("Без списания. Для покупки откройте «Расходы».", color = palette.muted)
+        } else if (!buying && (!asset || previous == null)) {
+            FinanceField("Начальный остаток, ₽", opening, true) { opening = it.ifBlank { "0" } }
+        }
+        if (!asset) FinanceField("Банк", bank, hint = "Необязательно") { bank = it }
+        if (!buying) Row(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
@@ -329,79 +384,24 @@ internal fun AccountDialog(ledger: Ledger, onCancelPurchase: (String) -> Unit, o
             Text("›", color = palette.muted, fontSize = 20.sp)
         }
         Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
-            value = bank,
-            onValueChange = { bank = it },
-            label = { Text("Банк (необязательно)") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(10.dp))
-        CapitalBucketSelector(selected = bucket, onSelect = { bucket = it })
-        if (asset && !fresh) {
-            previous?.let { Text("Полная оценка " + Kopecks(it.amountKopecks).formatRub() + " · " + editableAmount(it.shareBp()!!.toLong()) + "% · " + it.date, color = palette.ink) }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(update, { update = it })
-                Text("Новая оценка", color = palette.ink)
-            }
-        }
-        if (fresh || valuing) OutlinedTextField(dateText, { dateText = it }, label = { Text("Дата · ГГГГ-ММ-ДД") }, isError = !validDate)
-        if (locked && valuing) Text("На эту дату остаток зафиксирован. Выберите другой день.", color = palette.negative)
-        if (valuing) {
-            OutlinedTextField(full, { full = it }, label = { Text("Полная стоимость, ₽") })
-            if (bucket != CapitalBucket.RESERVE) OutlinedTextField(share, { share = it }, label = { Text("Моя доля, %") })
-            part?.let { Text("В капитале · " + Kopecks(it).formatRub(), color = palette.ink) }
-            if (fresh) {
-                TextButton(onClick = { payer = null }) { Text((if (payer == null) "✓ " else "") + "Уже есть · без списания") }
-                ledger.accounts.filter { !it.archived && it.capitalBucket == CapitalBucket.CASH }.forEach { a ->
-                    TextButton(onClick = { payer = a.id }) { Text((if (payer == a.id) "✓ " else "") + "Купить со счёта · " + a.name) }
-                }
-                if (payer != null) OutlinedTextField(cost, { cost = it }, label = { Text("Списать, ₽") }, placeholder = { Text(editableAmount(part ?: 0)) })
-            }
-        } else if (!asset || previous == null) OutlinedTextField(
-            value = opening,
-            onValueChange = { opening = it },
-            label = { Text("Начальный остаток, ₽") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(10.dp))
         if (!asset) Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(showOnExpenses, { showOnExpenses = it })
             Text("Показывать плиткой на Расходах", color = palette.ink)
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(archived, { archived = it })
-            Text("В архиве", color = palette.ink)
+        if (!fresh) TextButton(onClick = { confirmDelete = true }) {
+            Text(if (purchaseFor(source.id, ledger.operations) != null) "Удалить покупку…" else "В архив…", color = palette.negative)
         }
+        Spacer(Modifier.height(48.dp))
     }
     if (confirmDelete) {
-        val pair = ru.familybudget.core.balance.purchaseFor(source.id, ledger.operations)
-        val purchase = pair?.first
-        val charge = pair?.second
-        val payerName = ledger.accounts.find { it.id == charge?.accountId }?.name
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text(source.name) },
-            text = {
-                Column {
-                    if (charge != null && purchase != null) {
-                        Text("Отмена покупки уберёт исходную оценку и списание " +
-                            Kopecks(charge.amountKopecks).formatRub() + " со счёта «$payerName».")
-                        if (ledger.operations.any { it.accountId == source.id && it.id != purchase.id && it.shareBp() != null })
-                            Text("Отдельные переоценки сохранятся.")
-                        if (ledger.snapshots.any { charge.accountId in it.lines && it.date >= charge.date })
-                            Text("Зафиксированные остатки не изменятся.")
-                        TextButton(onClick = { confirmDelete = false; onCancelPurchase(purchase.id) }) {
-                            Text("Отменить покупку · " + Kopecks(charge.amountKopecks).formatRub())
-                        }
-                    }
-                    Text("Архив скрывает карточку. Деньги на счёт не возвращаются.")
-                }
-            },
-            confirmButton = { TextButton(onClick = { confirmDelete = false; onArchive?.invoke() }) { Text("В архив") } },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Назад") } },
-        )
+        val pair = purchaseFor(source.id, ledger.operations)
+        if (pair != null) PurchaseConfirmation(ledger, pair.first, pair.second,
+            { confirmDelete = false }, { onCancelPurchase(pair.first.id) })
+        else AlertDialog(onDismissRequest = { confirmDelete = false },
+            title = { Text("Скрыть «" + source.name + "»?") },
+            text = { Text("История сохранится. Вернуть карточку можно в разделе «Счета → Архив».") },
+            confirmButton = { TextButton(onClick = { onArchive?.invoke() }) { Text("В архив") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Назад") } })
     }
     if (pickIcon) {
         IconAndColorPickerDialog(iconKey, colorIdx, { pickIcon = false }) { key, idx ->
@@ -438,7 +438,7 @@ private fun TransferDialog(ledger: Ledger, onDismiss: () -> Unit, onTransfer: (S
             }
         },
     ) {
-        OutlinedTextField(day, { day = it }, label = { Text("Дата · ГГГГ-ММ-ДД") })
+        FinanceField("Дата", day) { day = it }
         accounts.forEach { a ->
             val current = Balances.balanceAt(a.id, date ?: LocalDate.now(), ledger.accounts, ledger.snapshots, ledger.operations)
             val after = current + when (a.id) { from -> -amountValue; to -> amountValue; else -> 0L }
@@ -449,20 +449,24 @@ private fun TransferDialog(ledger: Ledger, onDismiss: () -> Unit, onTransfer: (S
                 TextButton(onClick = { to = a.id }) { Text(if (to == a.id) "✓ Куда" else "Куда") }
             }
         }
-        OutlinedTextField(
-            value = amount,
-            onValueChange = { amount = it },
-            label = { Text("Сумма, ₽") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(10.dp))
-        OutlinedTextField(
-            value = comment,
-            onValueChange = { comment = it },
-            label = { Text("Комментарий") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        FinanceField("Сумма, ₽", amount, true) { amount = it }
+        FinanceField("Комментарий", comment) { comment = it }
     }
+}
+
+@Composable
+internal fun PurchaseConfirmation(ledger: Ledger, valuation: ru.familybudget.core.model.Operation,
+    payment: ru.familybudget.core.model.Operation, dismiss: () -> Unit, confirm: () -> Unit) {
+    val asset = ledger.accounts.find { it.id == valuation.accountId }
+    val payer = ledger.accounts.find { it.id == payment.accountId }
+    val locked = ledger.snapshots.any { payment.accountId in it.lines && it.date >= payment.date }
+    val revised = ledger.operations.any { it.id != valuation.id && it.accountId == valuation.accountId && it.shareBp() == null }
+    AlertDialog(onDismissRequest = dismiss,
+        title = { Text("Удалить покупку «" + asset?.name.orEmpty() + "»?") },
+        text = { Text("Отменится списание " + Kopecks(payment.amountKopecks).formatRub() +
+            " со счёта «" + payer?.name.orEmpty() + "» и исходная оценка." +
+            (if (locked) " Зафиксированные остатки не изменятся." else "") +
+            (if (revised) " Другие записи актива сохранятся." else "")) },
+        confirmButton = { TextButton(onClick = confirm) { Text(if (locked) "Удалить покупку" else "Вернуть " + Kopecks(payment.amountKopecks).formatRub()) } },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Назад") } })
 }

@@ -114,7 +114,7 @@ fun CreditEditBody(
     var name by remember(id) { mutableStateOf(existing?.name ?: "") }
     var accountId by remember(id) { mutableStateOf(existing?.accountId ?: target ?: accounts.firstOrNull()?.id.orEmpty()) }
     var principal by remember(id) { mutableStateOf(existing?.let { editableAmount(it.principalKopecks) } ?: initial.takeIf { it > 0 }?.let { editableAmount(it) }.orEmpty()) }
-    var rate by remember(id) { mutableStateOf(existing?.let { (it.annualRateBp / 100.0).toString() } ?: "12.5") }
+    var rate by remember(id) { mutableStateOf(existing?.let { editableAmount(it.annualRateBp.toLong()) } ?: "12.5") }
     var term by remember(id) { mutableStateOf(existing?.termMonths?.toString() ?: "12") }
     var payment by remember(id) { mutableStateOf(existing?.let { editableAmount(it.paymentKopecks) } ?: "") }
     var day by remember(id) { mutableStateOf(existing?.paymentDay?.toString() ?: "12") }
@@ -122,7 +122,7 @@ fun CreditEditBody(
     var receive by remember(id) { mutableStateOf(existing == null) }
     var penaltyOpen by remember { mutableStateOf(false) }
     val principalValue = (exactAmount(principal) ?: 0L)
-    val rateBp = ((rate.replace(',', '.').toDoubleOrNull() ?: 0.0) * 100).toInt()
+    val rateBp = exactAmount(rate)?.takeIf { it in 0..100000 }?.toInt() ?: -1
     val termValue = term.toIntOrNull() ?: 0
     val outstanding = existing?.let { Credits.outstanding(it, ledger.operations) } ?: principalValue
     var start by remember(id) { mutableStateOf((existing?.startDate ?: LocalDate.now()).toString()) }
@@ -168,14 +168,17 @@ fun CreditEditBody(
             Text("Остаток долга · " + Kopecks(outstanding).formatRub(), color = palette.ink, fontWeight = FontWeight.Bold)
             PrimaryButton("Внести платёж") { paying = true }
         }
-        OutlinedTextField(name, { name = it }, label = { Text("Название") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-        Text("Счёт зачисления: ${accounts.firstOrNull { it.id == accountId }?.name ?: "—"}", color = palette.ink, modifier = Modifier.padding(top = 8.dp).clickable {
-            if (accounts.isNotEmpty()) accountId = accounts[(accounts.indexOfFirst { it.id == accountId } + 1).mod(accounts.size)].id
-        })
-        OutlinedTextField(principal, { principal = it }, label = { Text("Сумма кредита, ₽") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-        OutlinedTextField(rate, { rate = it }, label = { Text("Ставка, % годовых") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-        OutlinedTextField(start, { start = it }, enabled = existing == null, label = { Text("Дата начала · ГГГГ-ММ-ДД") })
-        OutlinedTextField(term, { term = it.filter { ch -> ch.isDigit() } }, label = { Text("Срок, месяцев") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        FinanceField("Название", name) { name = it }
+        var pickAccount by remember { mutableStateOf(false) }
+        EditRow("Счёт зачисления", accounts.firstOrNull { it.id == accountId }?.name ?: "Выбрать") { pickAccount = !pickAccount }
+        if (pickAccount) accounts.forEach { a ->
+            TextButton(onClick = { accountId = a.id; pickAccount = false }) { Text(a.name) }
+        }
+        FinanceField("Сумма кредита, ₽", principal, numeric = true) { principal = it }
+        FinanceField("Ставка, % годовых", rate, numeric = true) { rate = it }
+        if (rateBp < 0) Text("Укажите ставку. Для беспроцентного кредита введите 0.", color = palette.negative)
+        if (existing == null) FinanceField("Дата начала · ГГГГ-ММ-ДД", start) { start = it } else Text("Дата начала · $start", color = palette.ink)
+        FinanceField("Срок, месяцев", term, numeric = true) { term = it.filter { ch -> ch.isDigit() } }
         Text(
             termKindLabel(termValue),
             color = if (termValue in 1..12) palette.positive else palette.muted,
@@ -183,12 +186,12 @@ fun CreditEditBody(
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(top = 4.dp).clip(RoundedCornerShape(8.dp)).background(palette.line.copy(alpha = 0.4f)).padding(horizontal = 8.dp, vertical = 4.dp),
         )
-        OutlinedTextField(payment, { payment = it }, label = { Text("Платёж, ₽") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        FinanceField("Платёж, ₽", payment, numeric = true) { payment = it }
         Text("Рассчитать", color = palette.buttonInk, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp).clip(RoundedCornerShape(14.dp)).background(palette.button).clickable {
             payment = editableAmount(Credits.annuityPayment(principalValue, rateBp, termValue))
         }.padding(horizontal = 12.dp, vertical = 8.dp))
-        OutlinedTextField(day, { day = it.filter { ch -> ch.isDigit() } }, label = { Text("Число платежа") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-        OutlinedTextField(comment, { comment = it }, label = { Text("Комментарий") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        FinanceField("Число платежа", day, numeric = true) { day = it.filter { ch -> ch.isDigit() } }
+        FinanceField("Комментарий", comment) { comment = it }
         if (existing == null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(receive, { receive = it })
@@ -246,7 +249,7 @@ private fun PenaltyDialog(
         title = { Text("Начислить пени / штрафы") },
         text = {
             Column {
-                OutlinedTextField(amount, { amount = it }, label = { Text("Сумма, ₽") }, singleLine = true)
+                FinanceField("Сумма, ₽", amount, numeric = true) { amount = it }
                 Text(
                     "Счёт списания: ${accounts.firstOrNull { it.id == accountId }?.name ?: "—"}",
                     color = palette.ink,
@@ -254,8 +257,8 @@ private fun PenaltyDialog(
                         if (accounts.isNotEmpty()) accountId = accounts[(accounts.indexOfFirst { it.id == accountId } + 1).mod(accounts.size)].id
                     },
                 )
-                OutlinedTextField(date, { date = it }, label = { Text("Дата (ГГГГ-ММ-ДД)") }, singleLine = true, modifier = Modifier.padding(top = 8.dp))
-                OutlinedTextField(comment, { comment = it }, label = { Text("Комментарий") }, singleLine = true, modifier = Modifier.padding(top = 8.dp))
+                FinanceField("Дата (ГГГГ-ММ-ДД)", date) { date = it }
+                FinanceField("Комментарий", comment) { comment = it }
                 Text(
                     "Пени записываются как расход и НЕ уменьшают основной долг по кредиту.",
                     color = palette.muted,
@@ -330,13 +333,13 @@ internal fun CreditPaymentDialog(
                 Text((if (c.id == selected) "✓ " else "") + c.name + " · " + Kopecks(Credits.outstanding(c, ledger.operations)).formatRub())
             }
         }
-        OutlinedTextField(amount, { amount = it }, label = { Text("Платёж, ₽") }, singleLine = true)
-        OutlinedTextField(principal, { principal = it }, label = { Text("Из него основной долг, ₽") }, singleLine = true)
+        FinanceField("Платёж, ₽", amount, numeric = true) { amount = it }
+        FinanceField("Из него основной долг, ₽", principal, numeric = true) { principal = it }
         if (body != null && body in 0..minOf(value, debt)) {
             Text("Проценты · " + Kopecks(value - body).formatRub(), color = palette.ink)
             Text("Долг после оплаты · " + Kopecks(debt - body).formatRub(), color = palette.ink)
         } else Text("Проверьте сумму основного долга", color = palette.negative)
-        OutlinedTextField(day, { day = it }, label = { Text("Дата · ГГГГ-ММ-ДД") }, singleLine = true)
+        FinanceField("Дата · ГГГГ-ММ-ДД", day) { day = it }
         Text("Счёт списания", color = palette.muted)
         accounts.forEach { a ->
             TextButton(onClick = { accountId = a.id }) { Text((if (a.id == accountId) "✓ " else "") + a.name) }

@@ -89,4 +89,21 @@ class Stage2Test {
         assertEquals(0L, events.sumOf { it.ownFlow() })
         assertEquals(81000000L, Balances.netWorth(d, listOf(cash, reserve), emptyList(), events))
     }
+
+    @Test fun purchasesCountOnceButDoNotDistortAverage() {
+        val payment = op(OperationType.TRANSFER, 30000).copy(direction = TransferDirection.OUT, linkedOperationId = "v")
+        val value = op(OperationType.CAPITAL, 45000).copy(id = "v", accountId = "b",
+            categoryId = valuationKey(5000), linkedOperationId = payment.id)
+        val ordinary = op(OperationType.EXPENSE, 2000)
+        val events = listOf(ordinary, payment, value, op(OperationType.TRANSFER, 100000).copy(toAccountId = "b"))
+        val index = events.purchasePayments()
+        val totals = events.spending(index)
+        assertEquals(3200000L, totals.total)
+        assertEquals(3000000L, totals.property)
+        assertEquals(200000L, totals.average(1))
+        assertEquals(100000L, totals.average(2))
+        assertEquals(0L, listOf(value).spending(index).total)
+        assertEquals(200000L, listOf(ordinary).spending(index).total)
+        assertTrue(listOf(payment, value.copy(linkedOperationId = null)).purchasePayments().isEmpty())
+    }
 }

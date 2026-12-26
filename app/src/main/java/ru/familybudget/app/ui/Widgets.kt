@@ -422,7 +422,7 @@ fun FullScreenEditDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding(),
+        Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().padding(bottom = 24.dp),
             contentAlignment = Alignment.Center) {
           Column(Modifier.widthIn(max = 580.dp).fillMaxWidth()
               .background(palette.page, RoundedCornerShape(22.dp))) {
