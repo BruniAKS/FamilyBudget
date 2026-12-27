@@ -133,6 +133,8 @@ class BudgetRepository @Inject constructor(
         principalKopecks: Long? = null,
         isPenalty: Boolean = false,
         balanceCorrection: Boolean = false,
+        addFiles: List<String> = emptyList(),
+        removeFiles: List<String> = emptyList(),
     ): String = db.withTransaction {
         if (type == OperationType.TRANSFER && toAccountId != null) {
             val target = dao.account(toAccountId)
@@ -178,6 +180,10 @@ class BudgetRepository @Inject constructor(
             dao.operation(other)?.takeIf { it.linkedOperationId == newId && existing.categoryId == Taxonomy.INVEST_WITHDRAW }?.let {
                 dao.insertOperation(it.copy(amountKopecks = amount, date = entity.date, recordedAt = entity.recordedAt, updatedAt = now()))
             }
+        }
+        addFiles.forEach { addAttachment(newId, it) }
+        removeFiles.forEach { attachmentId ->
+            if (dao.attachment(attachmentId)?.operationId == newId) deleteAttachment(attachmentId)
         }
         Ids.lastSavedId = newId
         if (type == OperationType.CAPITAL && !balanceCorrection) touchValuation(accountId, date)
@@ -826,14 +832,14 @@ class BudgetRepository @Inject constructor(
             targetAccountId, memberId, date, comment.ifBlank { "Вывод из резерва" }, recordedAt)
     }
 
-    suspend fun moveOperationDate(id: String, date: LocalDate): Unit = db.withTransaction {
-        val op = dao.operation(id) ?: return@withTransaction
+    suspend fun moveOperationDate(id: String, date: LocalDate): Boolean = db.withTransaction {
+        val op = dao.operation(id) ?: return@withTransaction false
         if (op.creditId != null) {
-            val credit = dao.credit(op.creditId) ?: return@withTransaction
+            val credit = dao.credit(op.creditId) ?: return@withTransaction false
             if (op.type == OperationType.INCOME.name) {
-                if (dao.operations().any { it.creditId == credit.id && it.type == OperationType.EXPENSE.name && it.date < date.toString() }) return@withTransaction
+                if (dao.operations().any { it.creditId == credit.id && it.type == OperationType.EXPENSE.name && it.date < date.toString() }) return@withTransaction false
                 dao.insertCredit(credit.copy(startDate = date.toString(), updatedAt = now()))
-            } else if (date.toString() < credit.startDate) return@withTransaction
+            } else if (date.toString() < credit.startDate) return@withTransaction false
         }
         val time = op.recordedAt.toLocalDateTime(LocalDate.parse(op.date)).toLocalTime()
         val moved = op.copy(date = date.toString(), recordedAt = java.time.LocalDateTime.of(date, time).toEpochMillis(), updatedAt = now())
@@ -846,6 +852,7 @@ class BudgetRepository @Inject constructor(
                 sync.pushOperation(linkedMoved)
             }
         }
+        true
     }
 
     suspend fun setShowOnExpenses(accountId: String, show: Boolean) {

@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,6 +45,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,12 +85,15 @@ class EditOperationViewModel @Inject constructor(
 ) : ViewModel() {
     val ledger = session.ledger
 
-    fun save(op: Operation, amount: Long, categoryId: String?, accountId: String, date: LocalDate, time: LocalTime, comment: String, onDone: () -> Unit) {
+    fun save(op: Operation, amount: Long, categoryId: String?, accountId: String, date: LocalDate, time: LocalTime, comment: String, add: List<String>, remove: List<String>, onFailure: () -> Unit, onDone: () -> Unit) {
         viewModelScope.launch {
-            repo.saveManual(
+            try {
+                repo.saveManual(
                 op.id, op.type, amount, op.direction, categoryId, accountId, op.toAccountId, op.memberId,
-                date, comment, LocalDateTime.of(date, time),
-            )
+                date, comment, LocalDateTime.of(date, time), addFiles = add, removeFiles = remove,
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { onFailure(); return@launch }
             onDone()
         }
     }
@@ -99,8 +105,7 @@ class EditOperationViewModel @Inject constructor(
         }
     }
 
-    fun attach(opId: String, path: String) = viewModelScope.launch { repo.addAttachment(opId, path) }
-    fun dropAttachment(id: String) = viewModelScope.launch { repo.deleteAttachment(id) }
+
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -121,12 +126,23 @@ fun EditOperationRoute(opId: String, onClose: () -> Unit, onMessage: (String) ->
     var dialog by rememberSaveable { mutableStateOf("") }
     var submitting by remember(opId) { mutableStateOf(false) }
 
+    var added by rememberSaveable(opId) { mutableStateOf(arrayListOf<String>()) }
+    var removed by rememberSaveable(opId) { mutableStateOf(arrayListOf<String>()) }
+    var discard by rememberSaveable(opId) { mutableStateOf(false) }
+    val edited = LocalEditedOperation.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            val dir = File(context.filesDir, "receipts/$opId").apply { mkdirs() }
-            val file = File(dir, "${java.util.UUID.randomUUID()}.jpg")
-            context.contentResolver.openInputStream(uri)?.use { input -> file.outputStream().use { input.copyTo(it) } }
-            vm.attach(opId, file.absolutePath)
+            val file = File(context.filesDir, "receipts/$opId/" + java.util.UUID.randomUUID() + ".jpg")
+            try {
+                file.parentFile?.mkdirs()
+                requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                    file.outputStream().use { input.copyTo(it) }
+                }
+                added = ArrayList(added + file.absolutePath)
+            } catch (_: Exception) {
+                file.delete()
+                onMessage("Не удалось добавить фото")
+            }
         }
     }
 
@@ -151,57 +167,101 @@ fun EditOperationRoute(opId: String, onClose: () -> Unit, onMessage: (String) ->
     val kind = if (isIncome) CategoryKind.INCOME else CategoryKind.EXPENSE
     val attachments = ledger.attachments[opId].orEmpty()
 
-    Column(Modifier.fillMaxSize().background(palette.page).statusBarsPadding()) {
-        EditModalHeader(
-            title = "Редактирование",
-            canSave = !submitting && curAmount > 0L &&
-                (op.creditId == null || (curCategoryId == op.categoryId && curAmount >= (op.principalKopecks ?: 0L) &&
-                    (if (isIncome) curAmount == op.amountKopecks && curAccountId == op.accountId && curDate == op.date
-                    else ledger.credits.any { it.id == op.creditId && it.startDate <= curDate }))) &&
-                (op.linkedOperationId == null || curCategoryId == op.categoryId),
-            onCancel = onClose,
-            onSave = {
-                if (submitting) return@EditModalHeader
-                submitting = true
-                vm.save(op, curAmount, curCategoryId, curAccountId, curDate, curTime, curComment) {
-                    onMessage("Сохранено")
-                    onClose()
+    val changed = curAccountId != op.accountId || curCategoryId != op.categoryId || curAmount != op.amountKopecks ||
+        curComment != op.comment || curDate != op.date || curTime != op.recordedAt.toLocalTime() ||
+        added.isNotEmpty() || removed.isNotEmpty()
+    val cancel: () -> Unit = { if (!submitting) { if (changed) discard = true else onClose() } }
+    androidx.activity.compose.BackHandler { cancel() }
+    if (discard) AlertDialog(onDismissRequest = { discard = false },
+        title = { Text("Отменить изменения?") }, text = { Text("Несохранённые правки будут потеряны.") },
+        confirmButton = { TextButton(onClick = { added.forEach { File(it).delete() }; onClose() }) { Text("Не сохранять") } },
+        dismissButton = { TextButton(onClick = { discard = false }) { Text("Продолжить") } })
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(palette.page).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        val split = canSplit(maxWidth.value, androidx.compose.ui.platform.LocalDensity.current.fontScale, maxHeight.value, LocalPanelMode.current)
+        Row(Modifier.fillMaxSize()) {
+            if (split) {
+                val rows = remember(ledger.operations, opId) {
+                    ledger.operations.filter { it.type == op.type && it.status == ru.familybudget.core.model.OperationStatus.POSTED }
+                        .sortedWith(compareByDescending<Operation> { it.date }.thenByDescending { it.recordedAt })
                 }
-            },
-        )
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(palette.card)) {
-                EditRow("Счёт", account?.name ?: "—") { dialog = "account" }
-                HorizontalDivider(color = palette.line)
-                EditRow("Статья", category?.name ?: "—") { dialog = "category" }
-                HorizontalDivider(color = palette.line)
-                EditRow("Сумма", Kopecks(curAmount).formatRub()) { dialog = "amount" }
-                HorizontalDivider(color = palette.line)
-                EditRow("Дата", "${curDate.dayOfMonth} ${Ru.MONTHS_GEN[curDate.monthValue - 1]} ${curDate.year}") { dialog = "date" }
-                HorizontalDivider(color = palette.line)
-                EditRow("Время", "%02d:%02d".format(curTime.hour, curTime.minute)) { dialog = "time" }
-                HorizontalDivider(color = palette.line)
-                EditRow("Комментарий", curComment.takeIf { !it.isNullOrBlank() } ?: "Добавить комментарий") { dialog = "comment" }
-            }
-            Column(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(18.dp)).background(palette.card)) {
-                attachments.forEach { att ->
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(att.path.substringAfterLast('/'), color = palette.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        Text("Удалить", color = palette.negative, modifier = Modifier.clickable { vm.dropAttachment(att.id) }.padding(start = 8.dp))
+                val start = rows.indexOfFirst { it.id == opId }.coerceAtLeast(0)
+                val list = androidx.compose.foundation.lazy.rememberLazyListState(start)
+                Column(Modifier.weight(0.9f).padding(10.dp)) {
+                    Text("История операций", color = palette.ink, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    androidx.compose.foundation.lazy.LazyColumn(state = list) {
+                        items(rows.size, key = { rows[it].id }) { index ->
+                            val item = rows[index]
+                            Column(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(14.dp))
+                                .background(if (item.id == opId) palette.accountTile else palette.card).padding(10.dp)) {
+                                Text(Ru.dayMonthYear(item.date), color = palette.muted, fontSize = 12.sp)
+                                Text(ledger.categories.find { it.id == item.categoryId }?.name ?: "Операция", color = palette.ink)
+                                Text(Kopecks(item.amountKopecks).formatRub(), color = palette.ink, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
-                    HorizontalDivider(color = palette.line)
                 }
-                Text(
-                    "Добавить фото или файл", color = palette.ink, fontSize = 16.sp,
-                    modifier = Modifier.fillMaxWidth().clickable { picker.launch("image/*") }.padding(16.dp),
-                )
-                HorizontalDivider(color = palette.line)
-                Text(
-                    if (isIncome) "Удалить доход..." else "Удалить расход...", color = palette.negative, fontSize = 16.sp,
-                    modifier = Modifier.fillMaxWidth().clickable { dialog = "delete" }.padding(16.dp),
-                )
             }
-            Box(Modifier.height(32.dp))
+            Column(Modifier.weight(1.1f)) {
+                EditModalHeader(
+                    title = "Редактирование",
+                    canSave = !submitting && curAmount > 0L &&
+                        (op.creditId == null || (curCategoryId == op.categoryId && curAmount >= (op.principalKopecks ?: 0L) &&
+                            (if (isIncome) curAmount == op.amountKopecks && curAccountId == op.accountId && curDate == op.date
+                            else ledger.credits.any { it.id == op.creditId && it.startDate <= curDate }))) &&
+                        (op.linkedOperationId == null || curCategoryId == op.categoryId),
+                    onCancel = cancel,
+                    onSave = {
+                        if (submitting) return@EditModalHeader
+                        submitting = true
+                        vm.save(op, curAmount, curCategoryId, curAccountId, curDate, curTime, curComment, added, removed, {
+                            submitting = false; onMessage("Не удалось сохранить. Проверьте данные.")
+                        }) {
+                            if (changed) edited.value = opId
+                            onClose()
+                        }
+                    },
+                )
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(palette.card)) {
+                        EditRow("Счёт", account?.name ?: "—", changed = curAccountId != op.accountId) { dialog = "account" }
+                        HorizontalDivider(color = palette.line)
+                        EditRow("Статья", category?.name ?: "—", changed = curCategoryId != op.categoryId) { dialog = "category" }
+                        HorizontalDivider(color = palette.line)
+                        if (curAmount != op.amountKopecks) Text("Было · " + Kopecks(op.amountKopecks).formatRub(), color = palette.muted, modifier = Modifier.padding(start = 16.dp, top = 8.dp))
+                        EditRow("Сумма", Kopecks(curAmount).formatRub(), changed = curAmount != op.amountKopecks) { dialog = "amount" }
+                        HorizontalDivider(color = palette.line)
+                        EditRow("Дата", "${curDate.dayOfMonth} ${Ru.MONTHS_GEN[curDate.monthValue - 1]} ${curDate.year}", changed = curDate != op.date) { dialog = "date" }
+                        HorizontalDivider(color = palette.line)
+                        EditRow("Время", "%02d:%02d".format(curTime.hour, curTime.minute), changed = curTime != op.recordedAt.toLocalTime()) { dialog = "time" }
+                        HorizontalDivider(color = palette.line)
+                        EditRow("Заметка", curComment.takeIf { it.isNotBlank() } ?: "Добавить", changed = curComment != op.comment) { dialog = "comment" }
+                    }
+                    Column(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(18.dp)).background(palette.card)) {
+                        attachments.filterNot { it.id in removed }.forEach { att ->
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(att.path.substringAfterLast('/'), color = palette.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Text("Удалить", color = palette.negative, modifier = Modifier.clickable { removed = ArrayList(removed + att.id) }.padding(start = 8.dp))
+                            }
+                            HorizontalDivider(color = palette.line)
+                        }
+                        added.forEachIndexed { index, path ->
+                            TextButton(onClick = { File(path).delete(); added = ArrayList(added - path) }) {
+                                Text("Фото " + (index + 1) + " · убрать")
+                            }
+                        }
+                        Text(
+                            "Добавить фото", color = palette.ink, fontSize = 16.sp,
+                            modifier = Modifier.fillMaxWidth().clickable { picker.launch("image/*") }.padding(16.dp),
+                        )
+                        HorizontalDivider(color = palette.line)
+                        Text(
+                            if (isIncome) "Удалить доход..." else "Удалить расход...", color = palette.negative, fontSize = 16.sp,
+                            modifier = Modifier.fillMaxWidth().clickable { dialog = "delete" }.padding(16.dp),
+                        )
+                    }
+                    Box(Modifier.height(32.dp))
+                }
+            }
         }
     }
 
@@ -212,7 +272,7 @@ fun EditOperationRoute(opId: String, onClose: () -> Unit, onMessage: (String) ->
             title = { Text("Счёт") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    ledger.accounts.filter { !it.archived }.sortedWith(compareBy({ it.sort }, { it.name })).forEach { a ->
+                    ledger.accounts.filter { !it.archived && (it.capitalBucket == ru.familybudget.core.model.CapitalBucket.CASH || it.id == op.accountId) }.sortedWith(compareBy({ it.sort }, { it.name })).forEach { a ->
                         val bal = Balances.balanceAt(a.id, LocalDate.now(), ledger.accounts, ledger.snapshots, ledger.operations)
                         Row(
                             Modifier.fillMaxWidth().clickable { accountId = a.id; dialog = "" }.padding(vertical = 8.dp),
@@ -231,48 +291,38 @@ fun EditOperationRoute(opId: String, onClose: () -> Unit, onMessage: (String) ->
         "category" -> {
             val cats = ledger.categories.filter { !it.archived && it.kind == kind }
             val groups = ledger.categoryGroups.filter { !it.archived && it.kind == kind }
-            val standalone = cats.filter { c -> c.groupId == null || groups.none { it.id == c.groupId } }
-            AlertDialog(
-                onDismissRequest = { dialog = "" },
-                confirmButton = { TextButton(onClick = { dialog = "" }) { Text("Закрыть") } },
-                title = { Text("Статья") },
+            var groupId by rememberSaveable { mutableStateOf<String?>(null) }
+            val group = groups.find { it.id == groupId }
+            val shown = if (group == null) cats.filter { c -> groups.none { it.id == c.groupId } }
+                else cats.filter { it.groupId == group.id }
+            val back: () -> Unit = { if (group == null) dialog = "" else groupId = null }
+            AlertDialog(onDismissRequest = back,
+                confirmButton = { TextButton(onClick = back) { Text(if (group == null) "Закрыть" else "Все статьи") } },
+                title = { Text(group?.name ?: "Статья") },
                 text = {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                        groups.forEach { g ->
-                            val kids = cats.filter { it.groupId == g.id }
-                            if (kids.isNotEmpty()) {
-                                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    CategoryIconBadge(g.iconKey, g.colorIdx, isGroup = true, size = 24.dp)
-                                    Text(g.name, color = palette.muted, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp))
+                    androidx.compose.runtime.key(groupId) {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            if (group == null) groups.forEach { g ->
+                                Row(Modifier.fillMaxWidth().clickable { groupId = g.id }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    CategoryIconBadge(g.iconKey, g.colorIdx, isGroup = true, size = 28.dp)
+                                    Text(g.name + "  ›", color = palette.ink, modifier = Modifier.padding(start = 8.dp))
                                 }
-                                kids.forEach { c -> CategoryPickRow(c.name, c.iconKey, c.colorIdx, c.id == curCategoryId) { categoryId = c.id; dialog = "" } }
+                            }
+                            if (group != null && shown.isEmpty()) Text("В группе пока нет статей")
+                            shown.forEach { c ->
+                                CategoryPickRow(c.name, c.iconKey, c.colorIdx, c.id == curCategoryId) { categoryId = c.id; dialog = "" }
                             }
                         }
-                        standalone.forEach { c -> CategoryPickRow(c.name, c.iconKey, c.colorIdx, c.id == curCategoryId) { categoryId = c.id; dialog = "" } }
                     }
-                },
-            )
+                })
         }
         "amount" -> {
             var text by rememberSaveable { mutableStateOf(editableAmount(curAmount)) }
-            AlertDialog(
-                onDismissRequest = { dialog = "" },
-                title = { Text("Сумма") },
-                text = {
-                    OutlinedTextField(text, { text = it }, label = { Text("Например 500 + 250") }, singleLine = true)
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        val norm = text.replace('*', '×').replace('/', '÷').replace('-', '−').replace('.', ',')
-                        val v = AmountExpr.evaluateKopecks(norm)
-                        if (v != null && v > 0) {
-                            amount = v
-                            dialog = ""
-                        } else onMessage("Неверная сумма")
-                    }) { Text("Готово") }
-                },
-                dismissButton = { TextButton(onClick = { dialog = "" }) { Text("Отмена") } },
-            )
+            val result = editAmount(text)
+            OperationInput("Сумма", text, { text = it }, result != null,
+                { dialog = "" }, { amount = result; dialog = "" },
+                if (result == null) "Завершите расчёт. Итог должен быть больше нуля."
+                else "Было · " + Kopecks(op.amountKopecks).formatRub() + "   →   " + Kopecks(result).formatRub())
         }
         "date" -> {
             val state = rememberDatePickerState(
@@ -306,23 +356,7 @@ fun EditOperationRoute(opId: String, onClose: () -> Unit, onMessage: (String) ->
         }
         "comment" -> {
             var draft by rememberSaveable { mutableStateOf(curComment) }
-            AlertDialog(
-                onDismissRequest = { dialog = "" },
-                title = { Text("Комментарий") },
-                text = {
-                    OutlinedTextField(
-                        draft,
-                        { draft = it },
-                        label = { Text("Комментарий") },
-                        maxLines = 4,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = { comment = draft; dialog = "" }) { Text("Готово") }
-                },
-                dismissButton = { TextButton(onClick = { dialog = "" }) { Text("Отмена") } },
-            )
+            OperationInput("Комментарий", draft, { draft = it }, true, { dialog = "" }, { comment = draft; dialog = "" })
         }
         "delete" -> AlertDialog(
             onDismissRequest = { dialog = "" },
@@ -333,7 +367,7 @@ fun EditOperationRoute(opId: String, onClose: () -> Unit, onMessage: (String) ->
                     dialog = ""
                     submitting = true
                     vm.delete(opId) {
-                        onMessage("Удалено")
+                        added.forEach { File(it).delete() }
                         onClose()
                     }
                 }) { Text("Удалить", color = palette.negative) }
@@ -356,14 +390,44 @@ private fun CategoryPickRow(name: String, iconKey: String, colorIdx: Int, select
 }
 
 @Composable
-internal fun EditRow(label: String, value: String, onClick: () -> Unit) {
+internal fun EditRow(label: String, value: String, changed: Boolean = false, onClick: () -> Unit) {
     val palette = LocalPalette.current
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        Text(value, color = palette.muted, fontSize = 16.sp, modifier = Modifier.weight(1.5f), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+        Text(value, color = if (changed) palette.positive else palette.muted, fontSize = 16.sp, modifier = Modifier.weight(1.5f), textAlign = androidx.compose.ui.text.style.TextAlign.End)
         Icon(Icons.Outlined.ChevronRight, null, tint = palette.muted, modifier = Modifier.size(20.dp))
+    }
+}
+
+internal fun editAmount(text: String): Long? {
+    val norm = text.trim().replace('*', '×').replace('/', '÷').replace('-', '−').replace('.', ',')
+    if (norm.lastOrNull()?.isDigit() != true || norm.any { it !in "0123456789 +−×÷," }) return null
+    return AmountExpr.evaluateKopecks(norm)?.takeIf { it > 0 }
+}
+
+@Composable
+private fun OperationInput(title: String, value: String, change: (String) -> Unit, valid: Boolean,
+                           cancel: () -> Unit, save: () -> Unit, detail: String? = null) {
+    val palette = LocalPalette.current
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.ui.window.Dialog(onDismissRequest = cancel, properties = androidx.compose.ui.window.DialogProperties(
+        usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val keyboard = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+        Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding(),
+            contentAlignment = if (keyboard) Alignment.TopCenter else Alignment.Center) {
+            Column(Modifier.fillMaxWidth().background(palette.page, RoundedCornerShape(18.dp))) {
+                EditModalHeader(title = title, canSave = valid, onCancel = cancel, onSave = save)
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 10.dp)) {
+                    OutlinedTextField(value, change, maxLines = if (keyboard) 2 else 4, isError = !valid,
+                        modifier = Modifier.fillMaxWidth().focusRequester(focus))
+                    if (detail != null) Text(detail, color = if (valid) palette.muted else palette.negative)
+                    Box(Modifier.height(8.dp))
+                }
+            }
+        }
+        LaunchedEffect(Unit) { focus.requestFocus() }
     }
 }

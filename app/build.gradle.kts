@@ -50,8 +50,8 @@ android {
         applicationId = "ru.familybudget.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25
-        versionName = "1.2.13"
+        versionCode = 26
+        versionName = "1.2.14"
         buildConfigField(
             "boolean",
             "FIREBASE_ENABLED",

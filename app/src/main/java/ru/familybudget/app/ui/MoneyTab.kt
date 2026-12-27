@@ -156,7 +156,7 @@ class MoneyTabViewModel @Inject constructor(
     }
     fun remove(id: String) = viewModelScope.launch { repository.deleteOperation(id) }
     fun restore(id: String) = viewModelScope.launch { repository.restoreOperation(id) }
-    fun move(id: String, date: LocalDate) = viewModelScope.launch { repository.moveOperationDate(id, date) }
+    fun move(id: String, date: LocalDate, done: (Boolean) -> Unit) = viewModelScope.launch { done(repository.moveOperationDate(id, date)) }
     fun attach(operationId: String, path: String) = viewModelScope.launch { repository.addAttachment(operationId, path) }
     fun dropPhoto(id: String) = viewModelScope.launch { repository.deleteAttachment(id) }
 }
@@ -181,6 +181,8 @@ fun MoneyTabRoute(
     var purchaseId by rememberSaveable { mutableStateOf<String?>(null) }
     var invest by rememberSaveable { mutableStateOf(false) }
     var photoFor by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleting by rememberSaveable { mutableStateOf<String?>(null) }
+    val edited = LocalEditedOperation.current
     var dateFor by rememberSaveable { mutableStateOf<String?>(null) }
     var search by rememberSaveable { mutableStateOf(false) }
     var all by rememberSaveable { mutableStateOf(false) }
@@ -248,7 +250,7 @@ fun MoneyTabRoute(
         evaluated = evaluated,
         onCategory = pick,
         onOpen = onOpen,
-        onDelete = { id -> vm.remove(id) },
+        onDelete = { id -> deleting = id },
         onDate = { dateFor = it },
         onPhoto = { photoFor = it },
         onAll = { all = true },
@@ -341,8 +343,16 @@ fun MoneyTabRoute(
     photoFor?.let { opId ->
         PhotoSheet(ledger, opId, { photoFor = null }, { vm.dropPhoto(it) }) { path -> vm.attach(opId, path) }
     }
+    deleting?.let { id ->
+        val row = ledger.operations.firstOrNull { it.id == id }
+        AlertDialog(onDismissRequest = { deleting = null }, title = { Text("Удалить операцию?") },
+            text = { Text(row?.let { Kopecks(it.amountKopecks).formatRub() + " · " + Ru.dayMonthYear(it.date) }.orEmpty()) },
+            confirmButton = { TextButton(onClick = { deleting = null; vm.remove(id) }) { Text("Удалить", color = LocalPalette.current.negative) } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Отмена") } })
+    }
     if (dateFor != null) {
-        val state = rememberDatePickerState()
+        val originalDate = ledger.operations.firstOrNull { it.id == dateFor }?.date
+        val state = rememberDatePickerState(initialSelectedDateMillis = originalDate?.atStartOfDay(ZoneId.of("UTC"))?.toInstant()?.toEpochMilli())
         DatePickerDialog(
             onDismissRequest = { dateFor = null },
             confirmButton = {
@@ -350,8 +360,10 @@ fun MoneyTabRoute(
                     val millis = state.selectedDateMillis
                     val id = dateFor
                     if (millis != null && id != null) {
-                        val date = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate()
-                        vm.move(id, date)
+                        val date = Instant.ofEpochMilli(millis).atZone(ZoneId.of("UTC")).toLocalDate()
+                        if (originalDate != date) vm.move(id, date) { moved ->
+                            if (moved) edited.value = id else onMessage("Проверьте даты кредита и платежей")
+                        }
                     }
                     dateFor = null
                 }) { Text("Готово") }
@@ -582,20 +594,34 @@ private fun MoneyRow(
     onPhoto: (String) -> Unit,
 ) {
     val palette = LocalPalette.current
+    var menu by remember(op.id) { mutableStateOf(false) }
+    val highlighted = LocalEditedOperation.current.value == op.id
     var open by remember(op.id) { mutableStateOf(false) }
     val shift by androidx.compose.animation.core.animateDpAsState(if (open) (-204).dp else 0.dp, label = "swipe")
     val category = ledger.categories.firstOrNull { it.id == op.categoryId }
     val photos = ledger.attachments[op.id].orEmpty()
     val large = LocalSplit.current || LocalDensity.current.fontScale >= 1.4f
+    if (menu) AlertDialog(onDismissRequest = { menu = false },
+        title = { Text(category?.name ?: "Операция") },
+        text = {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                listOf("Изменить" to onOpen, "Фото" to onPhoto, "Дата" to onDate, "Удалить" to onDelete).forEach { (label, action) ->
+                    TextButton(modifier = Modifier.fillMaxWidth(), onClick = { menu = false; open = false; action(op.id) }) {
+                        Text(label, color = if (label == "Удалить") palette.negative else palette.ink)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { menu = false }) { Text("Назад") } })
     Box(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(bottom = 4.dp).clip(RoundedCornerShape(0.dp))) {
         Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            ActionBubble(Color(0xFFF0C14A), Icons.Outlined.PhotoCamera, "Фото") { onPhoto(op.id) }
-            ActionBubble(Color(0xFF1E8E4E), Icons.Outlined.Edit, "Править") { onOpen(op.id) }
-            ActionBubble(Color(0xFF2F6BFF), Icons.Outlined.CalendarMonth, "Дата") { onDate(op.id) }
-            ActionBubble(Color(0xFFC62828), Icons.Outlined.Delete, "Удалить") { onDelete(op.id) }
+            ActionBubble(Color(0xFFF0C14A), Icons.Outlined.PhotoCamera, "Фото") { open = false; onPhoto(op.id) }
+            ActionBubble(Color(0xFF1E8E4E), Icons.Outlined.Edit, "Править") { open = false; onOpen(op.id) }
+            ActionBubble(Color(0xFF2F6BFF), Icons.Outlined.CalendarMonth, "Дата") { open = false; onDate(op.id) }
+            ActionBubble(Color(0xFFC62828), Icons.Outlined.Delete, "Удалить") { open = false; onDelete(op.id) }
         }
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 60.dp).offset(x = shift).background(palette.page)
+            Modifier.fillMaxWidth().heightIn(min = 60.dp).offset(x = shift).background(if (highlighted) palette.accountTile else palette.page)
                 .semantics {
                     customActions = listOf(
                         CustomAccessibilityAction("Фото") { onPhoto(op.id); true },
@@ -616,12 +642,14 @@ private fun MoneyRow(
                 Text(category?.name ?: "Операция", color = palette.ink, fontWeight = FontWeight.SemiBold)
                 if (op.comment.isNotBlank()) Text(op.comment, color = palette.muted, fontSize = 12.sp)
                 if (large) Text("$sum · $time", color = palette.ink)
+                if (highlighted) Text("Изменено", color = palette.positive, fontSize = 12.sp)
             }
             if (photos.isNotEmpty()) Icon(Icons.Outlined.AttachFile, "Вложение", tint = palette.muted, modifier = Modifier.size(16.dp))
             if (!large) Column(Modifier.widthIn(max = 156.dp), horizontalAlignment = Alignment.End) {
                 Text(sum, color = if (kind == OperationType.INCOME) palette.positive else palette.ink, fontWeight = FontWeight.SemiBold)
                 Text(time, color = palette.muted, fontSize = 12.sp)
             }
+            androidx.compose.material3.IconButton(onClick = { menu = true }) { Text("⋮", color = palette.ink, fontSize = 24.sp, modifier = Modifier.semantics { contentDescription = "Действия с операцией" }) }
         }
     }
 }

@@ -93,8 +93,26 @@ object Routes {
     const val EDIT_OP = "edit_op/{opId}"
 }
 
+internal val LocalEditedOperation = androidx.compose.runtime.compositionLocalOf {
+    androidx.compose.runtime.mutableStateOf<String?>(null)
+}
+
 @Composable
 fun BudgetRoot(openOccurrence: String?) {
+    val edited = remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    LaunchedEffect(edited.value) {
+        if (edited.value != null) {
+            kotlinx.coroutines.delay(3200)
+            edited.value = null
+        }
+    }
+    androidx.compose.runtime.CompositionLocalProvider(LocalEditedOperation provides edited) {
+        BudgetNavigation(openOccurrence)
+    }
+}
+
+@Composable
+private fun BudgetNavigation(openOccurrence: String?) {
     val nav = rememberNavController()
     val snack = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()

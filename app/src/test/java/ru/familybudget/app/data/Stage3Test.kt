@@ -11,6 +11,10 @@ import ru.familybudget.app.ui.theme.LightPalette
 import ru.familybudget.app.ui.theme.DarkPalette
 
 class Stage3Test {
+    @Test fun stage4EditorRetainsKopecks() {
+        for (amount in listOf(125075L, 75L)) assertEquals(amount, ru.familybudget.app.ui.editAmount(ru.familybudget.core.money.editableAmount(amount)))
+        for (bad in listOf("10+", "5÷0", "7,", "1e9", "2-4")) assertNull(ru.familybudget.app.ui.editAmount(bad))
+    }
     @Test fun stage4OverspendingIsNotCapped() {
         assertEquals(125L, ru.familybudget.app.ui.budgetPercent(1_500_000L, 1_200_000L))
         assertEquals(0L, ru.familybudget.app.ui.budgetPercent(1L, 0L))
