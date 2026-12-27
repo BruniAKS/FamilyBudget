@@ -484,13 +484,15 @@ fun MoneyTabBody(
             val spending = rows2.spending(purchasesById)
             val sum = if (kind == OperationType.EXPENSE) spending.total else rows2.sumOf { it.amountKopecks }
             val purchases = spending.property
+            val summaryColor = if (palette.dark) Color(0xFFA8C9EC) else Color(0xFF365B80)
             Text(
                 "${dayTitle(date, today)} · ${if (kind == OperationType.INCOME) "Получено" else "Потрачено"} ${Kopecks(sum).formatRub()}",
-                color = palette.muted,
-                fontWeight = FontWeight.SemiBold,
+                color = summaryColor, fontSize = 13.sp, lineHeight = 17.sp,
+                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
                 modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
             )
-            if (purchases > 0) Text("В том числе имущество · " + Kopecks(purchases).formatRub(), color = palette.muted)
+            if (purchases > 0) Text("В том числе имущество · " + Kopecks(purchases).formatRub(), color = summaryColor,
+                fontSize = 13.sp, lineHeight = 17.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
             rows2.forEach { op ->
                 if (op.type == OperationType.TRANSFER) {
                     val asset = ledger.accounts.find { it.id == purchasesById[op.id]?.accountId }

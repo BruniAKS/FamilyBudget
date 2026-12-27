@@ -4,12 +4,31 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import org.junit.Assert.*
 import org.junit.Test
+import ru.familybudget.core.model.*
 import ru.familybudget.app.ui.canSplit
 import ru.familybudget.app.ui.gridColumns
 import ru.familybudget.app.ui.theme.LightPalette
 import ru.familybudget.app.ui.theme.DarkPalette
 
 class Stage3Test {
+    @Test fun reserveAdjustmentPreservesTransferAndOpening() {
+        val day = java.time.LocalDate.of(2026, 12, 26)
+        val deposit = Account("r", "Депозит", CapitalGroup.RESERVE, null, null, "RUB", 80_000_000L, day, null, false,
+            capitalBucket = CapitalBucket.RESERVE)
+        val transfer = Operation("t", OperationType.TRANSFER, 10_000_000L, null, null, "r", "cash", null,
+            day, "", OperationSource.MANUAL, OperationStatus.POSTED, null, null, null)
+        fun balance(ops: List<Operation>) = ru.familybudget.core.balance.Balances.balanceAt("r", day, listOf(deposit), emptyList(), ops)
+        val current = balance(listOf(transfer))
+        assertEquals(70_000_000L, current)
+        for (target in listOf(100_000_000L, 50_000_000L, 0L)) {
+            val adjustment = transfer.copy(id = "a", type = OperationType.CAPITAL, toAccountId = null,
+                amountKopecks = kotlin.math.abs(target - current),
+                direction = if (target > current) TransferDirection.IN else TransferDirection.OUT)
+            assertEquals(target, balance(listOf(transfer, adjustment)))
+            assertEquals(current, balance(listOf(transfer, adjustment.copy(status = OperationStatus.POSTED)).filterNot { it.id == "a" }))
+        }
+    }
+
     @Test fun panelWidths() {
         assertTrue(canSplit(540f, 1.3f, 600f))
         assertFalse(canSplit(540f, 1f, 600f, ru.familybudget.app.data.PanelMode.SINGLE))

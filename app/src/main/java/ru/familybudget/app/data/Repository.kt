@@ -97,6 +97,26 @@ class BudgetRepository @Inject constructor(
         dao.insertCategories(missing.map { it.toEntity(stamp) })
     }
 
+    suspend fun correctBalance(edited: Account, expected: Long, target: Long, today: LocalDate) = db.withTransaction {
+        val account = requireNotNull(dao.account(edited.id)?.takeUnless { it.archived || it.deleted }).toDomain()
+        require(today == LocalDate.now() && !account.openingDate.isAfter(today))
+        require(account.capitalBucket in listOf(ru.familybudget.core.model.CapitalBucket.CASH, ru.familybudget.core.model.CapitalBucket.RESERVE))
+        require(account.openingBalanceKopecks == edited.openingBalanceKopecks)
+        val snapshots = snapshotsOf(dao.snapshotsAll().filterNot { it.deleted }, dao.linesAll())
+        require(snapshots.none { it.date == today && account.id in it.lines })
+        val ops = dao.operations().filter { it.accountId == account.id || it.toAccountId == account.id }.map { it.toDomain() }
+        val current = Balances.balanceAt(account.id, today, listOf(account), snapshots, ops)
+        require(current == expected)
+        val delta = Math.subtractExact(target, current)
+        require(delta != Long.MIN_VALUE && delta != 0L)
+        saveAccount(edited)
+        val id = saveManual(null, OperationType.CAPITAL, kotlin.math.abs(delta),
+            if (delta > 0) TransferDirection.IN else TransferDirection.OUT,
+            null, account.id, null, null, today, "Корректировка остатка", balanceCorrection = true)
+        val posted = requireNotNull(dao.operation(id)).toDomain()
+        check(Balances.balanceAt(account.id, today, listOf(account), snapshots, ops + posted) == target)
+    }
+
     suspend fun saveManual(
         id: String?,
         type: OperationType,
@@ -112,6 +132,7 @@ class BudgetRepository @Inject constructor(
         creditId: String? = null,
         principalKopecks: Long? = null,
         isPenalty: Boolean = false,
+        balanceCorrection: Boolean = false,
     ): String = db.withTransaction {
         if (type == OperationType.TRANSFER && toAccountId != null) {
             val target = dao.account(toAccountId)
@@ -159,7 +180,7 @@ class BudgetRepository @Inject constructor(
             }
         }
         Ids.lastSavedId = newId
-        if (type == OperationType.CAPITAL) touchValuation(accountId, date)
+        if (type == OperationType.CAPITAL && !balanceCorrection) touchValuation(accountId, date)
         sync.pushOperation(entity)
         newId
     }
