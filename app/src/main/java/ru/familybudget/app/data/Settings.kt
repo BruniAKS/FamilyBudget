@@ -65,6 +65,14 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
     private val clientKey = stringPreferencesKey("yandex_client")
     private val secretKey = stringPreferencesKey("yandex_secret")
     private val tokenKey = stringPreferencesKey("yandex_token")
+    private val lastIncomeKey = stringPreferencesKey("last_income_account")
+    suspend fun rememberEntryAccount(id: String, income: Boolean) {
+        context.settingsStore.edit { it[if (income) lastIncomeKey else lastSpendKey] = id }
+    }
+    suspend fun entryAccount(income: Boolean): String? {
+        val prefs = context.settingsStore.data.first()
+        return if (income) prefs[lastIncomeKey] ?: prefs[incomeAccountKey] else prefs[lastSpendKey] ?: prefs[expenseAccountKey]
+    }
     private val lastSpendKey = stringPreferencesKey("last_spend_account")
     private val fontKey = floatPreferencesKey("font_scale")
     private val expenseAccountKey = stringPreferencesKey("default_expense_account")

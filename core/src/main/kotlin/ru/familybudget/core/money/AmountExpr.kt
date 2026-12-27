@@ -37,7 +37,8 @@ object AmountExpr {
         if (compact.isEmpty()) return null
         val tokens = tokenize(compact) ?: return null
         val value = eval(tokens) ?: return null
-        return value.movePointRight(2).setScale(0, RoundingMode.HALF_UP).longValueExact()
+        return try { value.movePointRight(2).setScale(0, RoundingMode.HALF_UP).longValueExact() }
+        catch (_: ArithmeticException) { null }
     }
 
     fun hasOperator(expression: String): Boolean = expression.any { it in operators }

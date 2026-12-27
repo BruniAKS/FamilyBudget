@@ -496,6 +496,16 @@ class ExportTest {
 }
 
 class AmountExprTest {
+    @Test fun stage4ExpressionAndOverflow() {
+        val calc = ru.familybudget.core.money.AmountExpr
+        val keys = "1250+350+80+1490+620+240+175"
+        val expression = keys.fold("") { input, key -> calc.push(input, key.toString()) }
+        assertEquals(keys, expression.replace(" ", ""))
+        assertEquals(420500L, calc.evaluateKopecks(expression))
+        assertNull(calc.evaluateKopecks("999999999 × 999999999"))
+        assertEquals(75L, calc.evaluateKopecks("0,75"))
+    }
+
     @Test
     fun additionShowsBothPartsAndTheSum() {
         var expr = ""

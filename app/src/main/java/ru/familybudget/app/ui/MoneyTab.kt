@@ -123,6 +123,7 @@ class MoneyTabViewModel @Inject constructor(
     val settings: SettingsStore,
 ) : ViewModel() {
     val ledger = session.ledger
+    fun choose(id: String, kind: OperationType) = viewModelScope.launch { settings.rememberEntryAccount(id, kind == OperationType.INCOME) }
     private var writing = false
     fun save(kind: OperationType, amount: Long, categoryId: String, accountId: String, comment: String, onDone: (String) -> Unit) {
         if (writing) return
@@ -131,7 +132,7 @@ class MoneyTabViewModel @Inject constructor(
             try {
                 val id = repository.saveManual(null, kind, amount, null, categoryId, accountId, null, null, LocalDate.now(), comment, LocalDateTime.now())
                 onDone(id)
-                settings.setLastSpendAccount(accountId)
+                settings.rememberEntryAccount(accountId, kind == OperationType.INCOME)
             } finally {
                 writing = false
             }
@@ -171,9 +172,6 @@ fun MoneyTabRoute(
 ) {
     val vm: MoneyTabViewModel = hiltViewModel(key = kind.name)
     val ledger by vm.ledger.collectAsState()
-    val expenseDefault by vm.settings.defaultExpenseAccount.collectAsState(null)
-    val incomeDefault by vm.settings.defaultIncomeAccount.collectAsState(null)
-    val preferred = if (kind == OperationType.INCOME) incomeDefault else expenseDefault
     var active by rememberSaveable(kind) { mutableStateOf<String?>(null) }
     var expression by rememberSaveable(kind) { mutableStateOf("") }
     val comment = ""
@@ -187,14 +185,10 @@ fun MoneyTabRoute(
     var search by rememberSaveable { mutableStateOf(false) }
     var all by rememberSaveable { mutableStateOf(false) }
     val visible = visibleAccounts(ledger)
-    LaunchedEffect(ledger.ready, preferred, visible) {
+    LaunchedEffect(ledger.ready, visible.map { it.id }) {
         if (ledger.ready && visible.none { it.id == active }) {
-            active = preferred?.takeIf { id -> visible.any { it.id == id } }
-                ?: run {
-                    val last = vm.settings.lastSpendAccount()
-                    last?.takeIf { id -> visible.any { it.id == id } }
-                }
-                ?: visible.firstOrNull()?.id
+            val last = vm.settings.entryAccount(kind == OperationType.INCOME)
+            if (visible.none { it.id == active }) active = last?.takeIf { id -> visible.any { it.id == id } } ?: visible.firstOrNull()?.id
         }
     }
     var evaluated by rememberSaveable(kind) { mutableStateOf(false) }
@@ -214,7 +208,7 @@ fun MoneyTabRoute(
             return@pick
         }
         val amount = AmountExpr.evaluateKopecks(expression) ?: run { onMessage("Проверьте выражение"); return@pick }
-        if (amount <= 0) return@pick
+        if (amount <= 0) { onMessage("Сумма должна быть больше нуля"); return@pick }
         if (kind == OperationType.EXPENSE && categoryId == Taxonomy.CREDIT_PAYMENT && loans.isNotEmpty()) {
             repayment = amount to accountId
             return@pick
@@ -229,17 +223,18 @@ fun MoneyTabRoute(
         } else {
             vm.save(kind, amount, categoryId, accountId, comment) {
                 expression = ""
+                evaluated = false
             }
         }
     }
     MoneyTabBody(
         ledger, kind, active, expression,
         onReports = onReports,
-        onActive = { active = it },
+        onActive = { active = it; vm.choose(it, kind) },
         onKey = { key ->
             val total = AmountExpr.evaluateKopecks(expression)
             if (key == "=") {
-                evaluated = total != null && expression.trimEnd().lastOrNull() !in listOf('+', '−', '×', '÷', ',')
+                evaluated = total != null && total >= 0 && expression.trimEnd().lastOrNull() !in listOf('+', '−', '×', '÷', ',')
             } else {
                 val base = when {
                     !evaluated || key == "⌫" -> expression
@@ -250,6 +245,7 @@ fun MoneyTabRoute(
                 evaluated = false
             }
         },
+        evaluated = evaluated,
         onCategory = pick,
         onOpen = onOpen,
         onDelete = { id -> vm.remove(id) },
@@ -393,6 +389,7 @@ fun MoneyTabBody(
     onAll: () -> Unit,
     onSearch: () -> Unit,
     onPurchase: (String) -> Unit = {},
+    evaluated: Boolean = false,
 ) {
     val palette = LocalPalette.current
     val today = LocalDate.now()
@@ -420,37 +417,42 @@ fun MoneyTabBody(
                 Icon(Icons.Outlined.PieChart, "Отчёты", tint = palette.ink)
             }
         }
-        val accountColumns = if (columns <= 2 || LocalDensity.current.fontScale > 1.4f) 1 else 2
+        val accountColumns = if ((LocalSplit.current && columns <= 2) || LocalDensity.current.fontScale > 1.4f) 1 else 2
         if (ledger.ready && accounts.isEmpty()) {
             Text("Нет доступных счетов. Добавьте счёт или включите его показ в разделе «Счета».",
                 color = palette.ink, modifier = Modifier.padding(vertical = 12.dp))
-        } else if (accounts.size <= 4) {
-            accounts.chunked(accountColumns).forEach { row ->
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { account -> AccountTile(account, ledger, activeId == account.id, Modifier.weight(1f)) { onActive(account.id) } }
-                    if (row.size < accountColumns) Box(Modifier.weight(1f))
-                }
-            }
         } else {
-            LazyRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(accounts, key = { it.id }) { account ->
-                    AccountTile(account, ledger, activeId == account.id, Modifier.widthIn(min = 160.dp, max = 265.dp)) { onActive(account.id) }
+            val rows = accounts.chunked(accountColumns)
+            val tiles = rememberScrollState()
+            LaunchedEffect(activeId, accountColumns, tiles.maxValue) {
+                val index = accounts.indexOfFirst { it.id == activeId }.coerceAtLeast(0) / accountColumns
+                if (rows.size > 2) tiles.scrollTo(tiles.maxValue * (index - 1).coerceAtLeast(0) / (rows.size - 2))
+            }
+            Column(Modifier.fillMaxWidth().heightIn(max = 166.dp).verticalScroll(tiles)) {
+                rows.forEach { row ->
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { account -> AccountTile(account, ledger, activeId == account.id, Modifier.weight(1f)) { onActive(account.id) } }
+                        if (row.size < accountColumns) Box(Modifier.weight(1f))
+                    }
                 }
             }
         }
         val unfinished = expression.trimEnd().lastOrNull() in listOf('+', '−', '×', '÷', ',')
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(expression.ifBlank { "0" }, color = palette.muted, fontSize = 17.sp, modifier = Modifier.weight(1f))
+            val calculation = rememberScrollState()
+            LaunchedEffect(expression, calculation.maxValue) { calculation.scrollTo(calculation.maxValue) }
+            Text(expression.ifBlank { "0" }, color = palette.muted, fontSize = if (expression.length > 23) 15.sp else 17.sp,
+                modifier = Modifier.weight(1f).heightIn(max = 112.dp).verticalScroll(calculation))
             Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).clickable { onKey("⌫") },
                 contentAlignment = Alignment.Center) {
                 Icon(Icons.Outlined.Backspace, "Стереть последний символ", tint = palette.muted)
             }
         }
         if (expression.isNotBlank() && (unfinished || amount == null)) {
-            Text(if (unfinished) "Завершите выражение" else "Проверьте сумму или деление на ноль", color = palette.negative)
+            Text(if (unfinished) "Завершите выражение" else "Деление на ноль или слишком большая сумма", color = palette.negative)
         } else {
             Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Итого", color = palette.muted, fontSize = 14.sp)
+                Text(if (evaluated) "= Итого" else "Итого", color = palette.muted, fontSize = 14.sp)
                 Text(Kopecks(amount ?: 0L).formatRub(), color = palette.ink, fontSize = 27.sp,
                     fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
             }
