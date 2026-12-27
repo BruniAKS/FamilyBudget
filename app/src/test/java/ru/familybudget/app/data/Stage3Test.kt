@@ -11,6 +11,10 @@ import ru.familybudget.app.ui.theme.LightPalette
 import ru.familybudget.app.ui.theme.DarkPalette
 
 class Stage3Test {
+    @Test fun stage4OverspendingIsNotCapped() {
+        assertEquals(125L, ru.familybudget.app.ui.budgetPercent(1_500_000L, 1_200_000L))
+        assertEquals(0L, ru.familybudget.app.ui.budgetPercent(1L, 0L))
+    }
     @Test fun reserveAdjustmentPreservesTransferAndOpening() {
         val day = java.time.LocalDate.of(2026, 12, 26)
         val deposit = Account("r", "Депозит", CapitalGroup.RESERVE, null, null, "RUB", 80_000_000L, day, null, false,

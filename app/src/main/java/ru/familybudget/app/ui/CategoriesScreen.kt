@@ -84,7 +84,6 @@ import ru.familybudget.app.ui.theme.LocalPalette
 import ru.familybudget.core.model.Category
 import ru.familybudget.core.model.CategoryGroup
 import ru.familybudget.core.model.CategoryKind
-import java.util.UUID
 import javax.inject.Inject
 import kotlin.math.roundToInt
 
@@ -153,13 +152,7 @@ class CategoriesManagerViewModel @Inject constructor(
 
     fun createGroupWithCategories(name: String, kind: CategoryKind, catIds: List<String>, icon: String, color: Int) {
         viewModelScope.launch {
-            val groupId = UUID.randomUUID().toString()
-            val sort = ledger.value.categoryGroups.count { it.kind == kind }
-            repo.saveCategoryGroup(groupId, name, kind, icon, color, sort)
-            catIds.forEach { cid ->
-                val c = ledger.value.categories.firstOrNull { it.id == cid } ?: return@forEach
-                repo.saveCategory(c.id, c.name, c.kind, groupId, c.iconKey, c.colorIdx, c.sort)
-            }
+            repo.mergeArticles(name, kind, catIds, icon, color, ledger.value.categoryGroups.count { it.kind == kind })
         }
     }
 
@@ -225,6 +218,7 @@ fun CategoriesManagerBody(
 ) {
     val palette = LocalPalette.current
     var kind by remember(initialKind) { mutableStateOf(initialKind) }
+    var query by androidx.compose.runtime.saveable.rememberSaveable(kind) { mutableStateOf("") }
     var editMode by remember { mutableStateOf(false) }
     var showAdd by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<EditTarget?>(null) }
@@ -253,7 +247,7 @@ fun CategoriesManagerBody(
     val groups = ledger.categoryGroups.filter { it.kind == kind && !it.archived }
     val groupIds = groups.map { it.id }.toSet()
     val standalone = ledger.categories.filter {
-        it.kind == kind && !it.archived && (it.groupId == null || it.groupId !in groupIds)
+        it.kind == kind && !it.archived && it.name.contains(query.trim(), true) && (it.groupId == null || it.groupId !in groupIds)
     }.sortedBy { it.sort }
 
     fun categoryById(id: String): Category? = currentLedger.categories.firstOrNull { it.id == id }
@@ -321,8 +315,12 @@ fun CategoriesManagerBody(
                     }
                 }
             }
+            OutlinedTextField(query, { query = it }, singleLine = true,
+                label = { Text("Поиск по статьям и группам") },
+                trailingIcon = { if (query.isNotEmpty()) TextButton(onClick = { query = "" }) { Text("Сброс") } },
+                modifier = Modifier.fillMaxWidth())
             Text(
-                "Удерживайте и перетащите статью на другую статью или группу",
+                "Перетащите статью на другую или нажмите на неё и выберите группу",
                 color = palette.muted, fontSize = 11.sp, modifier = Modifier.padding(bottom = 8.dp),
             )
 
@@ -406,7 +404,10 @@ fun CategoriesManagerBody(
                         val members = ledger.categories
                             .filter { it.groupId == g.id && !it.archived && it.kind == kind }
                             .sortedBy { it.sort }
-                        val expanded = collapsedGroups[g.id] != true
+                        val matchingGroup = g.name.contains(query.trim(), true)
+                        val shown = members.filter { matchingGroup || it.name.contains(query.trim(), true) }
+                        if (!matchingGroup && shown.isEmpty()) return@forEach
+                        val expanded = query.isNotBlank() || collapsedGroups[g.id] != true
                         item(key = gKey, span = { GridItemSpan(maxLineSpan) }) {
                             DisposableEffect(gKey) { onDispose { boundsMap.remove(gKey) } }
                             Row(
@@ -451,7 +452,7 @@ fun CategoriesManagerBody(
                             }
                         }
                         if (expanded) {
-                            items(members, key = { "cat_${it.id}" }) { c ->
+                            items(shown, key = { "cat_${it.id}" }) { c ->
                                 val cKey = "cat_${c.id}"
                                 DisposableEffect(cKey) { onDispose { boundsMap.remove(cKey) } }
                                 val isDragged = d?.id == c.id
@@ -627,7 +628,7 @@ fun CategoriesManagerBody(
             initialIcon = e.category?.iconKey ?: "star",
             initialColor = e.category?.colorIdx ?: 0,
             groups = groups,
-            initialGroupId = e.category?.groupId ?: e.presetGroupId,
+            initialGroupId = e.category?.groupId?.takeIf { it in groupIds } ?: e.presetGroupId,
             onDismiss = { editing = null },
             onArchive = e.category?.let { c -> { onArchiveCategory(c.id); editing = null } },
             onSave = { name, icon, color, gid ->
@@ -756,20 +757,19 @@ private fun EditTargetDialog(
         }
         if (groups != null) {
             Text("Группа", color = palette.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 16.dp, bottom = 6.dp))
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                (listOf<CategoryGroup?>(null) + groups).forEach { g ->
-                    val sel = g?.id == groupId
-                    Text(
-                        g?.name ?: "Без группы",
-                        color = if (sel) palette.buttonInk else palette.ink,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (sel) palette.button else palette.card)
-                            .clickable { groupId = g?.id }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
-                }
-            }
+            var choosing by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+            EditRow("Категория", groups.find { it.id == groupId }?.name ?: "Без группы") { choosing = true }
+            if (choosing) AlertDialog(onDismissRequest = { choosing = false }, title = { Text("Выберите группу") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        (listOf<CategoryGroup?>(null) + groups).forEach { group ->
+                            TextButton(onClick = { groupId = group?.id; choosing = false }, modifier = Modifier.fillMaxWidth()) {
+                                Text((if (groupId == group?.id) "✓ " else "") + (group?.name ?: "Без группы"))
+                            }
+                        }
+                    }
+                }, confirmButton = { TextButton(onClick = { choosing = false }) { Text("Назад") } })
+            if (groupId != null) TextButton(onClick = { groupId = null }) { Text("Извлечь из группы") }
         }
     }
     if (picker) {

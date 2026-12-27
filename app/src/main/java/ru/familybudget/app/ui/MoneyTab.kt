@@ -680,19 +680,6 @@ private fun AllCategoriesSheet(
                     }
                     repeat(cols - row.size) { Box(Modifier.weight(1f)) }
                 }
-                val open = row.firstOrNull { (it[4] as Boolean) && it[0] == expanded }
-                if (open != null) {
-                    val children = cats.filter { it.groupId == expanded }
-                    Column(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(12.dp)).background(palette.page).padding(8.dp)) {
-                        if (children.isEmpty()) Text("В группе пока нет статей", color = palette.muted, fontSize = 13.sp)
-                        children.forEach { c ->
-                            Row(Modifier.fillMaxWidth().clickable { onPick(c.id) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                CategoryIconBadge(c.iconKey, c.colorIdx, size = 28.dp)
-                                Text(c.name, color = palette.ink, modifier = Modifier.padding(start = 10.dp))
-                            }
-                        }
-                    }
-                }
             }
             if (kind == OperationType.EXPENSE) {
                 Text("Покупка имущества", color = palette.muted, fontWeight = FontWeight.SemiBold,
@@ -711,6 +698,24 @@ private fun AllCategoriesSheet(
                 }
             }
         }
+    }
+    groups.firstOrNull { it.id == expanded }?.let { group ->
+        val children = cats.filter { it.groupId == group.id }.sortedBy { it.sort }
+        AlertDialog(onDismissRequest = { expanded = null },
+            title = { Text(group.name, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    if (children.isEmpty()) Text("Пока нет статей. Добавьте их в меню «Статьи расходов и доходов».")
+                    children.forEach { child ->
+                        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { onPick(child.id) }.padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            CategoryIconBadge(child.iconKey, child.colorIdx, size = 32.dp)
+                            Text(child.name, modifier = Modifier.padding(start = 10.dp))
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { expanded = null }) { Text("Ко всем статьям") } })
     }
     if (creating) {
         var name by remember { mutableStateOf("") }
@@ -745,11 +750,13 @@ private fun SearchDialog(ledger: Ledger, kind: OperationType, onDismiss: () -> U
                 OutlinedTextField(query, { query = it }, label = { Text("Название") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 groups.forEach { g ->
                     Text(g.name, color = palette.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
-                    ledger.categories.filter { !it.archived && it.groupId == g.id }.forEach { c ->
+                    ledger.categories.filter { !it.archived && it.kind == ck && it.groupId == g.id }.forEach { c ->
                         SearchRow(c, onPick)
                     }
                 }
-                pool.forEach { c -> SearchRow(c, onPick) }
+                val matches = pool.filter { c -> groups.none { it.id == c.groupId } }
+                matches.forEach { c -> SearchRow(c, onPick) }
+                if (groups.isEmpty() && matches.isEmpty()) Text("Статьи не найдены", color = palette.muted)
             }
         },
     )

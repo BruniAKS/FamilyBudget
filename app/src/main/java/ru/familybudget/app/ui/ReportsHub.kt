@@ -409,7 +409,8 @@ private fun LimitRow(item: LimitItem, limit: Long, chevron: Boolean, onOpen: () 
             }
             Text(
                 if (limit == 0L) "Потрачено ${Kopecks(item.spent).formatRub()} · лимит не задан"
-                else "${Kopecks(item.spent).formatRub()} из ${Kopecks(limit).formatRub()}",
+                else "${Kopecks(item.spent).formatRub()} из ${Kopecks(limit).formatRub()} · " + budgetPercent(item.spent, limit) + "%" +
+                    (if (over) "\nПерерасход · " + Kopecks(item.spent - limit).formatRub() else ""),
                 color = if (over) palette.negative else palette.muted, fontSize = 12.sp,
             )
         }
@@ -429,3 +430,6 @@ private fun LimitRow(item: LimitItem, limit: Long, chevron: Boolean, onOpen: () 
         )
     }
 }
+
+internal fun budgetPercent(spent: Long, limit: Long): Long =
+    if (limit <= 0L) 0L else Math.round(spent.toDouble() * 100.0 / limit)

@@ -336,6 +336,15 @@ class BudgetRepository @Inject constructor(
         sync.pushCategory(entity)
     }
 
+    suspend fun mergeArticles(name: String, kind: CategoryKind, ids: List<String>, icon: String, color: Int, sort: Int) {
+        db.withTransaction {
+            val rows = ids.distinct().mapNotNull { dao.category(it) }
+            if (rows.size < 2 || rows.any { it.archived || it.deleted || it.kind != kind.name }) return@withTransaction
+            val group = saveCategoryGroup(null, name, kind, icon, color, sort)
+            rows.forEach { saveCategory(it.id, it.name, kind, group, it.iconKey, it.colorIdx, it.sort) }
+        }
+    }
+
     suspend fun saveCategoryGroup(
         id: String?,
         name: String,
@@ -383,7 +392,7 @@ class BudgetRepository @Inject constructor(
         val hid = dao.meta()?.householdId ?: Ids.HOUSEHOLD
         val cid = id?.takeIf { it.isNotBlank() } ?: Ids.new()
         val existing = dao.category(cid)
-        val groupName = groupId?.let { dao.categoryGroup(it)?.name } ?: existing?.groupName ?: ""
+        val groupName = groupId?.let { dao.categoryGroup(it)?.name }.orEmpty()
         val entity = CategoryEntity(
             id = cid,
             householdId = existing?.householdId ?: hid,
