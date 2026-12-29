@@ -75,26 +75,22 @@ class BudgetRepository @Inject constructor(
     private val sync: CloudSync,
 ) {
     suspend fun seedIfEmpty() {
-        if (dao.categoryCount() == 0) {
-            val now = Ids.SEED_TS
-            db.withTransaction {
+        db.withTransaction {
+            if (dao.meta() == null) {
+                val now = Ids.SEED_TS
                 dao.insertMeta(MetaEntity(1, Ids.HOUSEHOLD, "Семейный бюджет", now))
                 dao.insertMembers(
                     listOf(MemberEntity(Ids.OWNER, Ids.HOUSEHOLD, "Я", "OWNER", 0xFF1B6B42, now, false)),
                 )
-                dao.insertCategories(Taxonomy.categories.map { it.toEntity(now) })
             }
         }
-        ensureTaxonomy()
         ensureOccurrences()
     }
 
-    suspend fun ensureTaxonomy() {
-        val present = dao.categoriesAll().map { it.id }.toSet()
-        val missing = Taxonomy.categories.filter { it.id !in present }
-        if (missing.isEmpty()) return
-        val stamp = now()
-        dao.insertCategories(missing.map { it.toEntity(stamp) })
+    // Only materialize a built-in article when a transaction actually uses it.
+    private suspend fun ensureOperationCategory(id: String?) {
+        val category = Taxonomy.categories.firstOrNull { it.id == id } ?: return
+        if (dao.category(category.id) == null) dao.insertCategories(listOf(category.toEntity(now())))
     }
 
     suspend fun correctBalance(edited: Account, expected: Long, target: Long, today: LocalDate) = db.withTransaction {
@@ -136,6 +132,7 @@ class BudgetRepository @Inject constructor(
         addFiles: List<String> = emptyList(),
         removeFiles: List<String> = emptyList(),
     ): String = db.withTransaction {
+        ensureOperationCategory(categoryId)
         if (type == OperationType.TRANSFER && toAccountId != null) {
             val target = dao.account(toAccountId)
             if (target != null && date.toString() < target.openingDate) {
@@ -436,6 +433,7 @@ class BudgetRepository @Inject constructor(
         comment: String,
     ): String {
         val categoryId = if (dao.category("exp_credit") != null) "exp_credit" else Taxonomy.CREDIT_PAYMENT
+        ensureOperationCategory(categoryId)
         return saveManual(
             id = null,
             type = OperationType.EXPENSE,

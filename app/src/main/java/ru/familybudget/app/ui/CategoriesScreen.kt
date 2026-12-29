@@ -223,7 +223,7 @@ fun CategoriesManagerBody(
     var showAdd by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<EditTarget?>(null) }
 
-    // Expanded groups (expanded by default)
+    // Groups start collapsed
     val collapsedGroups = remember { mutableStateMapOf<String, Boolean>() }
 
     // Drag & drop state
@@ -250,7 +250,9 @@ fun CategoriesManagerBody(
         it.kind == kind && !it.archived && it.name.contains(query.trim(), true) && (it.groupId == null || it.groupId !in groupIds)
     }.sortedBy { it.sort }
 
-    fun categoryById(id: String): Category? = currentLedger.categories.firstOrNull { it.id == id }
+    fun categoryById(id: String): Category? = currentLedger.categories.firstOrNull { it.id == id }?.let { c ->
+        if (c.groupId != null && currentLedger.categoryGroups.none { it.id == c.groupId && !it.archived }) c.copy(groupId = null) else c
+    }
     fun groupById(id: String): CategoryGroup? =
         currentLedger.categoryGroups.firstOrNull { it.id == id && it.kind == currentKind && !it.archived }
 
@@ -315,10 +317,23 @@ fun CategoriesManagerBody(
                     }
                 }
             }
-            OutlinedTextField(query, { query = it }, singleLine = true,
+            Box(Modifier.fillMaxWidth()) {
+                OutlinedTextField(query, { query = it }, singleLine = true,
                 label = { Text("Поиск по статьям и группам") },
                 trailingIcon = { if (query.isNotEmpty()) TextButton(onClick = { query = "" }) { Text("Сброс") } },
                 modifier = Modifier.fillMaxWidth())
+                if (draggedCategory?.groupId != null) {
+                    DisposableEffect(Unit) { onDispose { boundsMap.remove("ungroup_zone") } }
+                    Box(Modifier.matchParentSize().testTag("ungroup_zone")
+                        .background(palette.card)
+                        .border(if (hoveredTargetKey == "ungroup_zone") 3.dp else 1.dp, palette.button, RoundedCornerShape(12.dp))
+                        .onGloballyPositioned { coords ->
+                            containerCoords?.let { boundsMap["ungroup_zone"] = it.localBoundingBoxOf(coords, clipBounds = false) }
+                        }, contentAlignment = Alignment.Center) {
+                        Text("Сюда, чтобы извлечь из группы", color = palette.ink, fontSize = 14.sp)
+                    }
+                }
+            }
             Text(
                 "Перетащите статью на другую или нажмите на неё и выберите группу",
                 color = palette.muted, fontSize = 11.sp, modifier = Modifier.padding(bottom = 8.dp),
@@ -343,12 +358,12 @@ fun CategoriesManagerBody(
                                     }
                                 }
                             },
-                            onDrag = { change, dragAmount ->
+                            onDrag = { change, _ ->
                                 change.consume()
-                                dragPointer += dragAmount
+                                dragPointer = change.position
                                 val draggedKey = draggedCategory?.let { "cat_${it.id}" }
                                 val candidates = currentBoundsMap.entries
-                                    .filter { it.key != draggedKey }
+                                    .filter { it.key != draggedKey && (dragPointer.y >= 0f || it.key == "ungroup_zone") }
                                     .associate { it.key to it.value }
                                 hoveredTargetKey = hitTestBounds(dragPointer, candidates)
                             },
@@ -368,37 +383,6 @@ fun CategoriesManagerBody(
                 ) {
                     val d = draggedCategory
 
-                    // "Без группы" drop banner while dragging a grouped category
-                    if (d != null && d.groupId != null) {
-                        item(key = "ungroup_zone", span = { GridItemSpan(maxLineSpan) }) {
-                            DisposableEffect("ungroup_zone") { onDispose { boundsMap.remove("ungroup_zone") } }
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .testTag("ungroup_zone")
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .then(
-                                        if (hoveredTargetKey == "ungroup_zone")
-                                            Modifier.border(2.dp, palette.button, RoundedCornerShape(12.dp))
-                                        else Modifier
-                                    )
-                                    .background(palette.card)
-                                    .onGloballyPositioned { coords ->
-                                        containerCoords?.let { boundsMap["ungroup_zone"] = it.localBoundingBoxOf(coords, clipBounds = false) }
-                                    }
-                                    .padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    "Без группы (убрать из группы)",
-                                    color = palette.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
-                        }
-                    }
-
-                    // Inline groups: full-width header + member tiles in the same grid
                     groups.forEach { g ->
                         val gKey = "group_${g.id}"
                         val members = ledger.categories
@@ -407,7 +391,7 @@ fun CategoriesManagerBody(
                         val matchingGroup = g.name.contains(query.trim(), true)
                         val shown = members.filter { matchingGroup || it.name.contains(query.trim(), true) }
                         if (!matchingGroup && shown.isEmpty()) return@forEach
-                        val expanded = query.isNotBlank() || collapsedGroups[g.id] != true
+                        val expanded = query.isNotBlank() || collapsedGroups[g.id] == false
                         item(key = gKey, span = { GridItemSpan(maxLineSpan) }) {
                             DisposableEffect(gKey) { onDispose { boundsMap.remove(gKey) } }
                             Row(
@@ -452,27 +436,48 @@ fun CategoriesManagerBody(
                             }
                         }
                         if (expanded) {
-                            items(shown, key = { "cat_${it.id}" }) { c ->
-                                val cKey = "cat_${c.id}"
-                                DisposableEffect(cKey) { onDispose { boundsMap.remove(cKey) } }
-                                val isDragged = d?.id == c.id
-                                Tile(
-                                    name = c.name, iconKey = c.iconKey, colorIdx = c.colorIdx, isGroup = false, editMode = editMode,
-                                    highlighted = hoveredTargetKey == cKey,
-                                    dimmed = isDragged,
-                                    modifier = Modifier
-                                        .testTag("cat_tile_${c.id}")
-                                        .onGloballyPositioned { coords ->
-                                            containerCoords?.let { boundsMap[cKey] = it.localBoundingBoxOf(coords, clipBounds = false) }
-                                        },
-                                ) {
-                                    editing = EditTarget.Cat(c, g.id)
+                            item(key = "members_" + g.id, span = { GridItemSpan(maxLineSpan) }) {
+                                Column(Modifier.fillMaxWidth().background(palette.card, RoundedCornerShape(14.dp))
+                                    .border(1.dp, palette.line, RoundedCornerShape(14.dp)).padding(6.dp)) {
+                                    val cols = if (LocalDensity.current.fontScale > 1.25f) 2 else 4
+                                    shown.chunked(cols).forEach { line ->
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            line.forEach { c ->
+                                                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                                    val cKey = "cat_${c.id}"
+                                                    DisposableEffect(cKey) { onDispose { boundsMap.remove(cKey) } }
+                                                    val isDragged = d?.id == c.id
+                                                    Tile(
+                                                        name = c.name, iconKey = c.iconKey, colorIdx = c.colorIdx, isGroup = false, editMode = editMode,
+                                                        highlighted = hoveredTargetKey == cKey,
+                                                        dimmed = isDragged,
+                                                        modifier = Modifier
+                                                            .testTag("cat_tile_${c.id}")
+                                                            .onGloballyPositioned { coords ->
+                                                                containerCoords?.let { boundsMap[cKey] = it.localBoundingBoxOf(coords, clipBounds = false) }
+                                                            },
+                                                    ) {
+                                                        editing = EditTarget.Cat(c, g.id)
+                                                    }
+                                                    TextButton(onClick = { onMoveCategoryToGroup(c.id, null) },
+                                                        contentPadding = PaddingValues(0.dp)) {
+                                                        Text("Извлечь", fontSize = 12.sp, color = palette.ink)
+                                                    }
+                                                }
+                                            }
+                                            repeat(cols - line.size) { Box(Modifier.weight(1f)) }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
 
-                    // Standalone categories
+                    if (standalone.isNotEmpty() && groups.isNotEmpty()) {
+                        item(key = "standalone", span = { GridItemSpan(maxLineSpan) }) {
+                            Text("Отдельные статьи", color = palette.muted, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                     items(standalone, key = { "cat_${it.id}" }) { c ->
                         val cKey = "cat_${c.id}"
                         DisposableEffect(cKey) { onDispose { boundsMap.remove(cKey) } }
@@ -491,6 +496,29 @@ fun CategoriesManagerBody(
                         }
                     }
                 }
+                val d = draggedCategory
+                // Floating drag preview following dragPointer
+                if (d != null) {
+                    Box(
+                        Modifier
+                            .offset { IntOffset(dragPointer.x.roundToInt(), dragPointer.y.roundToInt()) }
+                            .graphicsLayer { translationX = -size.width / 2f; translationY = -size.height / 2f }
+                            .alpha(0.85f)
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CategoryIconBadge(d.iconKey, d.colorIdx, isGroup = false, size = 48.dp)
+                            AutoFitText(
+                                text = d.name,
+                                color = palette.ink,
+                                maxLines = 2,
+                                maxFontSize = 12.sp,
+                                minFontSize = 8.5.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -506,6 +534,7 @@ fun CategoriesManagerBody(
                         val height = coords.size.height.toFloat()
                         val pos = dragPointer
                         val delta = when {
+                            pos.y < 0f -> 0f
                             pos.y < edge -> -((edge - pos.y) * 0.25f).coerceIn(2f, 24f)
                             pos.y > height - edge -> ((pos.y - (height - edge)) * 0.25f).coerceIn(2f, 24f)
                             else -> 0f
@@ -517,28 +546,7 @@ fun CategoriesManagerBody(
             }
         }
 
-        // Floating drag preview following dragPointer
-        if (d != null) {
-            Box(
-                Modifier
-                    .offset { IntOffset(dragPointer.x.roundToInt(), dragPointer.y.roundToInt()) }
-                    .graphicsLayer { translationX = -size.width / 2f; translationY = -size.height / 2f }
-                    .alpha(0.85f)
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CategoryIconBadge(d.iconKey, d.colorIdx, isGroup = false, size = 48.dp)
-                    AutoFitText(
-                        text = d.name,
-                        color = palette.ink,
-                        maxLines = 2,
-                        maxFontSize = 12.sp,
-                        minFontSize = 8.5.sp,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
-            }
-        }
+
     }
 
     if (showAdd) {
@@ -579,7 +587,7 @@ fun CategoriesManagerBody(
             confirmButton = {
                 TextButton(onClick = {
                     if (newGroupName.isNotBlank()) {
-                        onCreateGroupWithCategories(newGroupName.trim(), kind, listOf(a.id, b.id), a.iconKey, a.colorIdx)
+                        onCreateGroupWithCategories(newGroupName.trim(), kind, listOf(a.id, b.id), "folder", 0)
                     }
                     pendingMerge = null
                 }) { Text("Создать") }

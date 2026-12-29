@@ -197,7 +197,7 @@ fun MoneyTabRoute(
     val pick: (String) -> Unit = pick@{ categoryId ->
         if (expression.isBlank()) { onMessage("Сначала введите сумму"); return@pick }
         if (expression.trimEnd().lastOrNull() in listOf('+', '−', '×', '÷', ',')) {
-            onMessage("Завершите выражение")
+            onMessage("Проверьте сумму перед сохранением")
             return@pick
         }
         val accountId = active?.takeIf { id -> visible.any { it.id == id } }
@@ -331,7 +331,7 @@ fun MoneyTabRoute(
             onBuy = { bucket ->
                 all = false
                 if (expression.isNotBlank() && (expression.trimEnd().lastOrNull() in listOf('+', '−', '×', '÷', ',') ||
-                        AmountExpr.evaluateKopecks(expression) == null)) onMessage("Завершите выражение")
+                        AmountExpr.evaluateKopecks(expression) == null)) onMessage("Проверьте сумму перед сохранением")
                 else if (active == null) onMessage("Сначала выберите денежный счёт") else buying = bucket
             },
             onCreate = { name, k -> vm.createCategory(name, k) },
@@ -460,8 +460,8 @@ fun MoneyTabBody(
                 Icon(Icons.Outlined.Backspace, "Стереть последний символ", tint = palette.muted)
             }
         }
-        if (expression.isNotBlank() && (unfinished || amount == null)) {
-            Text(if (unfinished) "Завершите выражение" else "Деление на ноль или слишком большая сумма", color = palette.negative)
+        if (expression.isNotBlank() && amount == null && !unfinished) {
+            Text("Деление на ноль или слишком большая сумма", color = palette.negative)
         } else {
             Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (evaluated) "= Итого" else "Итого", color = palette.muted, fontSize = 14.sp)
@@ -679,34 +679,39 @@ private fun AllCategoriesSheet(
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
     var creating by rememberSaveable { mutableStateOf(false) }
     // элементы: (id, name, iconKey, colorIdx, isGroup)
-    val items = groups.map { listOf(it.id, it.name, it.iconKey, it.colorIdx, true) } +
-        standalone.map { listOf(it.id, it.name, it.iconKey, it.colorIdx, false) } +
+    val groupedTiles = groups.map { listOf(it.id, it.name, it.iconKey, it.colorIdx, true) }
+    val singles = standalone.map { listOf(it.id, it.name, it.iconKey, it.colorIdx, false) } +
         listOf(listOf("+", "Добавить", "", 0, false))
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = palette.card) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 24.dp)) {
             Text("Все статьи", color = palette.ink, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
             val cols = if (LocalDensity.current.fontScale > 1.4f) 2 else 4
-            items.chunked(cols).forEach { row ->
-                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    row.forEach { it0 ->
-                        val id = it0[0] as String
-                        val isGroup = it0[4] as Boolean
-                        Column(
-                            Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable {
-                                when {
-                                    id == "+" -> creating = true
-                                    isGroup -> expanded = if (expanded == id) null else id
-                                    else -> onPick(id)
-                                }
-                            }.padding(vertical = 6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            if (id == "+") Icon(Icons.Outlined.Add, null, tint = palette.ink, modifier = Modifier.size(34.dp))
-                            else CategoryIconBadge(it0[2] as String, it0[3] as Int, isGroup = isGroup, size = 34.dp)
-                            Text(it0[1] as String, color = palette.ink, fontSize = 12.sp, textAlign = TextAlign.Center)
+            listOf("Группы" to groupedTiles, "Отдельные статьи" to singles).forEach { (title, items) ->
+                if (items.isNotEmpty() && groupedTiles.isNotEmpty()) {
+                    Text(title, color = palette.muted, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
+                }
+                items.chunked(cols).forEach { row ->
+                    Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { it0 ->
+                            val id = it0[0] as String
+                            val isGroup = it0[4] as Boolean
+                            Column(
+                                Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (isGroup) palette.page else palette.card).clickable {
+                                    when {
+                                        id == "+" -> creating = true
+                                        isGroup -> expanded = if (expanded == id) null else id
+                                        else -> onPick(id)
+                                    }
+                                }.padding(vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                if (id == "+") Icon(Icons.Outlined.Add, null, tint = palette.ink, modifier = Modifier.size(34.dp))
+                                else CategoryIconBadge(it0[2] as String, it0[3] as Int, isGroup = isGroup, size = 34.dp)
+                                Text(it0[1] as String, color = palette.ink, fontSize = 12.sp, textAlign = TextAlign.Center)
+                            }
                         }
+                        repeat(cols - row.size) { Box(Modifier.weight(1f)) }
                     }
-                    repeat(cols - row.size) { Box(Modifier.weight(1f)) }
                 }
             }
             if (kind == OperationType.EXPENSE) {
