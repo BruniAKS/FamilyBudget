@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -249,6 +250,7 @@ fun AutoFitText(
     maxLines: Int = 1,
     textAlign: TextAlign = TextAlign.Start,
     style: TextStyle = LocalTextStyle.current,
+    scrollOverflow: Boolean = false,
 ) {
     BoxWithConstraints(modifier) {
         val textMeasurer = rememberTextMeasurer()
@@ -302,7 +304,11 @@ fun AutoFitText(
             softWrap = maxLines > 1,
             overflow = TextOverflow.Clip,
             textAlign = textAlign,
-            modifier = if (textAlign == TextAlign.Center) Modifier.fillMaxWidth() else Modifier,
+            modifier = when {
+                scrollOverflow && maxLines == 1 && fontSize == minFontSize -> Modifier.horizontalScroll(rememberScrollState())
+                textAlign == TextAlign.Center -> Modifier.fillMaxWidth()
+                else -> Modifier
+            },
         )
     }
 }
@@ -338,14 +344,15 @@ fun CategoryIconBadge(
     modifier: Modifier = Modifier,
 ) {
     val color = PaletteColors.colorFor(colorIdx, LocalPalette.current.dark)
-    val resId = IconCatalog.resFor(iconKey)
+    val vector = outlineFor(iconKey)
     val palette = LocalPalette.current
-    val back = lerp(palette.card, color, if (palette.dark) 0.18f else 0.12f)
-    val iconColor = readableTint(color, back, palette.ink)
+    val back = if (palette.dark) color else lerp(palette.card, color, 0.12f)
+    val iconColor = if (palette.dark) onSwatch(color) else readableTint(color, back, palette.ink)
     Box(modifier.size(size).clip(RoundedCornerShape(size * 0.3f)).background(back),
         contentAlignment = Alignment.Center) {
-        Icon(painterResource(resId), contentDescription = null, tint = iconColor,
-            modifier = Modifier.size(size * if (isGroup) 0.60f else 0.64f))
+        val iconSize = Modifier.size(size * if (isGroup) 0.60f else 0.66f)
+        if (vector != null) Icon(vector, null, modifier = iconSize, tint = iconColor)
+        else Icon(painterResource(IconCatalog.resFor(iconKey)), null, modifier = iconSize, tint = iconColor)
     }
 }
 
@@ -504,6 +511,7 @@ private fun RowScope.IconChipBox(
     iconKey: String,
     isSelected: Boolean,
     selectedColorValue: Color,
+    selectedColor: Int,
     palette: BudgetPalette,
     onClick: () -> Unit,
 ) {
@@ -521,12 +529,8 @@ private fun RowScope.IconChipBox(
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            painter = painterResource(IconCatalog.resFor(iconKey)),
-            contentDescription = IconCatalog.all.firstOrNull { it.key == iconKey }?.label ?: "Значок",
-            tint = if (isSelected) selectedColorValue else palette.ink,
-            modifier = Modifier.size(24.dp),
-        )
+        CategoryIconBadge(iconKey, selectedColor, size = 38.dp,
+            modifier = Modifier.semantics { contentDescription = IconCatalog.all.firstOrNull { it.key == iconKey }?.label ?: "Значок" })
     }
 }
 
@@ -543,6 +547,11 @@ fun IconAndColorPickerBody(
     var query by rememberSaveable { mutableStateOf("") }
     var selectedSectionId by rememberSaveable { mutableStateOf<String?>(null) }
     val selectedColorValue = PaletteColors.colorFor(selectedColor, palette.dark)
+    var showColors by rememberSaveable { mutableStateOf(false) }
+    if (showColors) ColorDialog(selectedIcon, selectedColor, { showColors = false }) {
+        selectedColor = it
+        showColors = false
+    }
 
     val isFiltered = selectedSectionId != null || query.isNotBlank()
     val filteredIcons = remember(query, selectedSectionId) {
@@ -564,58 +573,11 @@ fun IconAndColorPickerBody(
             onSave = { onConfirm(selectedIcon, selectedColor) },
         )
 
-        // Закреплённая строка палитры цветов + предпросмотр
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(palette.card)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 10.dp)) {
-                CategoryIconBadge(selectedIcon, selectedColor, size = 38.dp)
-                Spacer(Modifier.width(12.dp))
-                Text("Выберите цвет и иконку", color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Column {
-                val swatches = if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 416) 6 else 8
-                (0 until 16).chunked(swatches).forEach { rowIdxs ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = if (rowIdxs.first() == 0) 8.dp else 0.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        rowIdxs.forEach { idx ->
-                            val color = PaletteColors.colorFor(idx, palette.dark)
-                            val isSelected = idx == selectedColor
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .semantics { selected = isSelected; contentDescription = PaletteColors.names.getOrNull(idx) ?: "Цвет" }
-                                    .clickable { selectedColor = idx }
-                                    .padding(horizontal = 3.dp, vertical = 7.dp)
-                                    .clip(CircleShape)
-                                    .background(color)
-                                    .then(
-                                        if (isSelected) Modifier.border(3.dp, palette.ink, CircleShape)
-                                        else Modifier
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (isSelected) {
-                                    Icon(
-                                        Icons.Rounded.Check,
-                                        contentDescription = PaletteColors.names.getOrNull(idx),
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        Row(Modifier.fillMaxWidth().background(palette.card).clickable { showColors = true }.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            CategoryIconBadge(selectedIcon, selectedColor, size = 44.dp)
+            Text("Изменить цвет", color = palette.ink, modifier = Modifier.weight(1f).padding(horizontal = 10.dp))
+            Text("36 + свой  ›", color = palette.muted)
         }
         HorizontalDivider(color = palette.line)
 
@@ -730,7 +692,7 @@ fun IconAndColorPickerBody(
                                     IconChipBox(
                                         iconKey = item.key,
                                         isSelected = item.key == selectedIcon,
-                                        selectedColorValue = selectedColorValue,
+                                        selectedColorValue = selectedColorValue, selectedColor = selectedColor,
                                         palette = palette,
                                         onClick = { selectedIcon = item.key },
                                     )
@@ -766,7 +728,7 @@ fun IconAndColorPickerBody(
                                     IconChipBox(
                                         iconKey = item.key,
                                         isSelected = item.key == selectedIcon,
-                                        selectedColorValue = selectedColorValue,
+                                        selectedColorValue = selectedColorValue, selectedColor = selectedColor,
                                         palette = palette,
                                         onClick = { selectedIcon = item.key },
                                     )

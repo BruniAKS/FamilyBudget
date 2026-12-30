@@ -19,6 +19,46 @@ data class IconSection(
 )
 
 object PaletteColors {
+    // 0..15 retain their old values. Custom colors are opaque ARGB integers.
+    val standard = listOf(
+        Color(0xFFAF3048),
+        Color(0xFFC34138),
+        Color(0xFFBC5121),
+        Color(0xFFA76210),
+        Color(0xFF887418),
+        Color(0xFF63802B),
+        Color(0xFF307F4A),
+        Color(0xFF08795E),
+        Color(0xFF00777B),
+        Color(0xFF086E91),
+        Color(0xFF3066B0),
+        Color(0xFF514EB7),
+        Color(0xFF802248),
+        Color(0xFF99352D),
+        Color(0xFF924319),
+        Color(0xFF82520E),
+        Color(0xFF63611B),
+        Color(0xFF426724),
+        Color(0xFF136440),
+        Color(0xFF005C50),
+        Color(0xFF04596A),
+        Color(0xFF144D74),
+        Color(0xFF284885),
+        Color(0xFF433680),
+        Color(0xFF793EB9),
+        Color(0xFF99409D),
+        Color(0xFFB33179),
+        Color(0xFFA4455D),
+        Color(0xFF865443),
+        Color(0xFF735A66),
+        Color(0xFF455C78),
+        Color(0xFF536C77),
+        Color(0xFF4B7168),
+        Color(0xFF37658C),
+        Color(0xFF59569A),
+        Color(0xFF313D52)
+    )
+
     val darkColors: List<Color> = listOf(
         Color(0xFFF97316), // 0 Оранжевый
         Color(0xFF3B82F6), // 1 Синий
@@ -65,6 +105,8 @@ object PaletteColors {
     )
 
     fun colorFor(index: Int?, dark: Boolean = true): Color {
+        if (index != null && index < 0) return Color(index)
+        if (index != null && index >= 16) return standard.getOrElse(index - 16) { standard.first() }
         val idx = (index ?: 0).coerceIn(0, darkColors.lastIndex)
         return if (dark) darkColors[idx] else lightColors[idx]
     }

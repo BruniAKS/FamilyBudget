@@ -59,6 +59,7 @@ import ru.familybudget.app.ui.theme.LocalPalette
 import ru.familybudget.core.model.CategoryKind
 import ru.familybudget.core.model.Operation
 import ru.familybudget.core.balance.externalFunding
+import ru.familybudget.core.balance.reserveTab
 import ru.familybudget.core.model.OperationStatus
 import ru.familybudget.core.model.OperationType
 import ru.familybudget.core.money.Kopecks
@@ -309,11 +310,24 @@ private fun ReportPage(
         }
     }
     val head = if (drillGroup != null) "Группа: " else if (kind == OperationType.INCOME) "Собственные доходы: " else "Всего потрачено: "
-    Text(head + Kopecks(total).formatRub(), color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+    AutoFitText(
+        text = head + Kopecks(total).formatRub(),
+        maxFontSize = 22.sp, minFontSize = 12.sp, fontWeight = FontWeight.Bold,
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp), scrollOverflow = true,
+    )
     if (kind == OperationType.EXPENSE) {
         if (spending.property > 0) Text("В том числе имущество · " + Kopecks(spending.property).formatRub(), color = palette.ink)
         Text("В среднем за день без имущества · " + Kopecks(spending.average(days)).formatRub(), color = palette.muted, fontSize = 13.sp)
     } else Text("В среднем за день · " + Kopecks(total / days).formatRub(), color = palette.muted, fontSize = 13.sp)
+    if (drillGroup == null) {
+        val accountIndex = ledger.accounts.associateBy { it.id }
+        val movement = ledger.operations.filter { op ->
+            op.date in range.first..range.second && op.reserveTab(accountIndex) == kind &&
+                (accountId == null || accountId == op.accountId || accountId == op.toAccountId)
+        }.sumOf { it.amountKopecks }
+        if (movement > 0) AutoFitText(reserveTitle(kind) + " · " + Kopecks(movement).formatRub() + " (отдельно)",
+            color = palette.muted, scrollOverflow = true)
+    }
     if (total > 0) Donut(buckets, total, buckets.firstOrNull()?.name ?: "")
     }, secondary = {
         if (LocalSplit.current) Text("По категориям", color = palette.ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)

@@ -443,7 +443,7 @@ private fun ObligationsBlock(ledger: Ledger, month: YearMonth, onCredit: (String
         val load = if (earned <= 0) "Нет данных" else paid.toBigDecimal().movePointRight(2)
             .divide(earned.toBigDecimal(), 1, java.math.RoundingMode.HALF_UP).toPlainString().replace('.', ',') + "%"
         Text("Свои доходы · " + Kopecks(earned).formatRub(), color = palette.ink)
-        Text("Всего потрачено · " + Kopecks(spending.total).formatRub(), color = palette.ink)
+        AutoFitText("Всего потрачено · " + Kopecks(spending.total).formatRub(), maxFontSize = 16.sp, minFontSize = 12.sp, scrollOverflow = true)
         if (spending.property > 0) Text("В том числе имущество · " + Kopecks(spending.property).formatRub(), color = palette.muted)
         Text("От доходов осталось · " + Kopecks(free).formatRub(), color = palette.ink)
         Text("Из резерва · " + Kopecks(reserve).formatRub(), color = palette.muted)

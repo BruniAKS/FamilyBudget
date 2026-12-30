@@ -1,6 +1,8 @@
 package ru.familybudget.app.ui
 
 import ru.familybudget.core.balance.purchasePayments
+import ru.familybudget.core.balance.canConvertReserve
+import ru.familybudget.core.balance.reserveTab
 import ru.familybudget.core.balance.spending
 
 import ru.familybudget.core.money.editableAmount
@@ -145,10 +147,16 @@ class MoneyTabViewModel @Inject constructor(
         catch (_: Exception) { null }
         done(id)
     }
-    fun withdraw(amount: Long, investmentId: String, targetId: String, comment: String, onDone: (String) -> Unit) {
+    fun reserve(original: Operation?, kind: OperationType, cash: String, fund: String, amount: Long,
+        day: LocalDate, comment: String, done: (String?) -> Unit) {
+        if (writing) { done(null); return }
+        writing = true
         viewModelScope.launch {
-            val id = repository.saveInvestmentWithdrawal(null, amount, investmentId, targetId, null, LocalDate.now(), comment, LocalDateTime.now())
-            onDone(id)
+            val result = try { repository.reserveTransfer(original, kind, cash, fund, amount, day, comment) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { null }
+            finally { writing = false }
+            done(result)
         }
     }
     fun createCategory(name: String, kind: CategoryKind) = viewModelScope.launch {
@@ -179,6 +187,7 @@ fun MoneyTabRoute(
     val loans = ledger.credits.filter { !it.closed && ru.familybudget.core.credit.Credits.outstanding(it, ledger.operations, LocalDate.now()) > 0 }
     var buying by rememberSaveable { mutableStateOf<CapitalBucket?>(null) }
     var purchaseId by rememberSaveable { mutableStateOf<String?>(null) }
+    var reserveId by rememberSaveable { mutableStateOf<String?>(null) }
     var invest by rememberSaveable { mutableStateOf(false) }
     var photoFor by rememberSaveable { mutableStateOf<String?>(null) }
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
@@ -256,6 +265,7 @@ fun MoneyTabRoute(
         onAll = { all = true },
         onSearch = { search = true },
         onPurchase = { purchaseId = it },
+        onReserve = { reserveId = it },
     )
     buying?.let { bucket ->
         val source = active ?: return@let
@@ -289,45 +299,45 @@ fun MoneyTabRoute(
             expression = ""
         }
     }
-    if (invest) {
-        val investments = ledger.accounts.filter { !it.archived && it.capitalBucket == ru.familybudget.core.model.CapitalBucket.RESERVE }
-        var chosen by rememberSaveable { mutableStateOf(investments.firstOrNull()?.id) }
-        AlertDialog(
-            onDismissRequest = { invest = false },
-            title = { Text("Откуда вывод") },
-            text = {
-                Column {
-                    investments.forEach { account ->
-                        Text(
-                            account.name,
-                            modifier = Modifier.fillMaxWidth().clickable { chosen = account.id }.padding(vertical = 8.dp),
-                            fontWeight = if (chosen == account.id) FontWeight.Bold else FontWeight.Normal,
-                        )
-                    }
-                    if (investments.isEmpty()) Text("Нет активов в резерве")
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val from = chosen
-                    val to = active
-                    val amount = AmountExpr.evaluateKopecks(expression)
-                    if (from != null && to != null && amount != null && amount > 0) {
-                        vm.withdraw(amount, from, to, comment) {
+    if (invest || reserveId != null) {
+        val original = ledger.operations.firstOrNull { it.id == reserveId }
+        if (reserveId != null && ledger.ready && (original == null ||
+                (original.type != OperationType.TRANSFER && (!original.canConvertReserve() || original.type != kind)))) {
+            LaunchedEffect(reserveId) { reserveId = null; onMessage("Запись изменилась. Откройте её заново.") }
+        } else if (reserveId == null || (original != null && ledger.ready)) {
+            ReserveDialog(ledger, kind, original, active, AmountExpr.evaluateKopecks(expression),
+                dismiss = { invest = false; reserveId = null }) { cash, fund, amount, day, note, retry ->
+                vm.reserve(original, kind, cash, fund, amount, day, note) { id ->
+                    if (id == null) {
+                        retry()
+                        onMessage("Не удалось сохранить перевод. Проверьте счета и исходную запись.")
+                    } else {
+                        if (original == null) {
                             expression = ""
+                            evaluated = false
+                            active = cash
+                            vm.choose(cash, kind)
                         }
+                        edited.value = id
+                        invest = false
+                        reserveId = null
+                        onMessage(reserveTitle(kind) + " · " + Kopecks(amount).formatRub())
                     }
-                    invest = false
-                }) { Text("Сохранить") }
-            },
-            dismissButton = { TextButton(onClick = { invest = false }) { Text("Отмена") } },
-        )
+                }
+            }
+        }
     }
     if (all) {
         AllCategoriesSheet(
             ledger, kind,
             onDismiss = { all = false },
             onPick = { all = false; pick(it) },
+            onReserve = {
+                all = false
+                if (expression.isNotBlank() && (expression.trimEnd().lastOrNull() in listOf('+', '−', '×', '÷', ',') ||
+                        AmountExpr.evaluateKopecks(expression) == null)) onMessage("Проверьте сумму перед сохранением")
+                else invest = true
+            },
             onBuy = { bucket ->
                 all = false
                 if (expression.isNotBlank() && (expression.trimEnd().lastOrNull() in listOf('+', '−', '×', '÷', ',') ||
@@ -401,6 +411,7 @@ fun MoneyTabBody(
     onAll: () -> Unit,
     onSearch: () -> Unit,
     onPurchase: (String) -> Unit = {},
+    onReserve: (String) -> Unit = {},
     evaluated: Boolean = false,
 ) {
     val palette = LocalPalette.current
@@ -411,8 +422,9 @@ fun MoneyTabBody(
     val kindCategories = ledger.categories.filter { !it.archived && it.kind == ck }
     val quick = CategoryRank.quick(kindCategories, ledger.operations, ck, 8)
     val purchasesById = remember(ledger.operations) { ledger.operations.purchasePayments() }
+    val accountsById = ledger.accounts.associateBy { it.id }
     val ops = ledger.operations.filter { op ->
-        op.status == OperationStatus.POSTED && (op.type == kind ||
+        op.status == OperationStatus.POSTED && (op.type == kind || op.reserveTab(accountsById) == kind ||
             (kind == OperationType.EXPENSE && op.id in purchasesById))
     }
         .sortedWith(compareByDescending<Operation> { it.date }.thenByDescending { it.recordedAt })
@@ -496,7 +508,7 @@ fun MoneyTabBody(
         val grouped = ops.groupBy { it.date }
         grouped.forEach { (date, rows2) ->
             val spending = rows2.spending(purchasesById)
-            val sum = if (kind == OperationType.EXPENSE) spending.total else rows2.sumOf { it.amountKopecks }
+            val sum = if (kind == OperationType.EXPENSE) spending.total else rows2.filter { it.type == kind }.sumOf { it.amountKopecks }
             val purchases = spending.property
             val summaryColor = if (palette.dark) Color(0xFFA8C9EC) else Color(0xFF365B80)
             Text(
@@ -507,8 +519,10 @@ fun MoneyTabBody(
             )
             if (purchases > 0) Text("В том числе имущество · " + Kopecks(purchases).formatRub(), color = summaryColor,
                 fontSize = 13.sp, lineHeight = 17.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+            val reserveTotal = rows2.filter { it.reserveTab(accountsById) == kind }.sumOf { it.amountKopecks }
+            if (reserveTotal > 0) Text(reserveTitle(kind) + " · " + Kopecks(reserveTotal).formatRub(), color = palette.muted, fontSize = 13.sp)
             rows2.forEach { op ->
-                if (op.type == OperationType.TRANSFER) {
+                if (op.id in purchasesById) {
                     val asset = ledger.accounts.find { it.id == purchasesById[op.id]?.accountId }
                     val payer = ledger.accounts.find { it.id == op.accountId }
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(palette.card)
@@ -521,7 +535,12 @@ fun MoneyTabBody(
                         }
                     Icon(Icons.Outlined.Delete, "Удалить покупку", tint = palette.negative, modifier = Modifier.padding(start = 8.dp))
                     }
-                } else MoneyRow(op, ledger, kind, onOpen, onDelete, onDate, onPhoto)
+                } else {
+                    val transfer = op.type == OperationType.TRANSFER
+                    val convertible = op.canConvertReserve() && accountsById[op.accountId]?.capitalBucket == CapitalBucket.CASH
+                    MoneyRow(op, ledger, kind, if (transfer) onReserve else onOpen, onDelete, onDate, onPhoto,
+                        if (convertible) onReserve else null)
+                }
             }
         }
         SpacerBox()
@@ -592,6 +611,7 @@ private fun MoneyRow(
     onDelete: (String) -> Unit,
     onDate: (String) -> Unit,
     onPhoto: (String) -> Unit,
+    convert: ((String) -> Unit)? = null,
 ) {
     val palette = LocalPalette.current
     var menu by remember(op.id) { mutableStateOf(false) }
@@ -599,12 +619,19 @@ private fun MoneyRow(
     var open by remember(op.id) { mutableStateOf(false) }
     val shift by androidx.compose.animation.core.animateDpAsState(if (open) (-204).dp else 0.dp, label = "swipe")
     val category = ledger.categories.firstOrNull { it.id == op.categoryId }
+    val transfer = op.type == OperationType.TRANSFER
+    val title = if (transfer) reserveTitle(kind) else category?.name ?: "Операция"
     val photos = ledger.attachments[op.id].orEmpty()
     val large = LocalSplit.current || LocalDensity.current.fontScale >= 1.4f
     if (menu) AlertDialog(onDismissRequest = { menu = false },
-        title = { Text(category?.name ?: "Операция") },
+        title = { Text(title) },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                if (convert != null) {
+                    TextButton(modifier = Modifier.fillMaxWidth(), onClick = { menu = false; open = false; convert(op.id) }) {
+                        Text("Преобразовать в перевод · " + reserveTitle(kind), color = palette.ink)
+                    }
+                }
                 listOf("Изменить" to onOpen, "Фото" to onPhoto, "Дата" to onDate, "Удалить" to onDelete).forEach { (label, action) ->
                     TextButton(modifier = Modifier.fillMaxWidth(), onClick = { menu = false; open = false; action(op.id) }) {
                         Text(label, color = if (label == "Удалить") palette.negative else palette.ink)
@@ -635,12 +662,15 @@ private fun MoneyRow(
             }.clickable { if (open) open = false else onOpen(op.id) },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CategoryIconBadge(category?.iconKey, category?.colorIdx, size = 38.dp)
+            if (transfer) CategoryIconBadge("safe", 5, size = 38.dp)
+            else CategoryIconBadge(category?.iconKey, category?.colorIdx, size = 38.dp)
             val sum = Kopecks(op.amountKopecks).formatRub()
             val time = "%02d:%02d".format(op.recordedAt.hour, op.recordedAt.minute)
             Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                Text(category?.name ?: "Операция", color = palette.ink, fontWeight = FontWeight.SemiBold)
-                if (op.comment.isNotBlank()) Text(op.comment, color = palette.muted, fontSize = 12.sp)
+                Text(title, color = palette.ink, fontWeight = FontWeight.SemiBold)
+                if (transfer) Text(ledger.accounts.find { it.id == op.accountId }?.name.orEmpty() + " → " +
+                    ledger.accounts.find { it.id == op.toAccountId }?.name.orEmpty(), color = palette.muted, fontSize = 12.sp)
+                if (op.comment.isNotBlank() && op.comment != title) Text(op.comment, color = palette.muted, fontSize = 12.sp)
                 if (large) Text("$sum · $time", color = palette.ink)
                 if (highlighted) Text("Изменено", color = palette.positive, fontSize = 12.sp)
             }
@@ -668,6 +698,7 @@ private fun AllCategoriesSheet(
     kind: OperationType,
     onDismiss: () -> Unit,
     onPick: (String) -> Unit,
+    onReserve: () -> Unit,
     onBuy: (CapitalBucket) -> Unit,
     onCreate: (String, CategoryKind) -> Unit,
 ) {
@@ -686,6 +717,11 @@ private fun AllCategoriesSheet(
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 24.dp)) {
             Text("Все статьи", color = palette.ink, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
             val cols = if (LocalDensity.current.fontScale > 1.4f) 2 else 4
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(palette.page)
+                .clickable(onClick = onReserve).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                CategoryIconBadge("safe", 5)
+                Text(reserveTitle(kind), color = palette.ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 10.dp))
+            }
             listOf("Группы" to groupedTiles, "Отдельные статьи" to singles).forEach { (title, items) ->
                 if (items.isNotEmpty() && groupedTiles.isNotEmpty()) {
                     Text(title, color = palette.muted, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))

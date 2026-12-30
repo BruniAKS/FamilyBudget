@@ -1,6 +1,10 @@
 package ru.familybudget.app.data
 
 import ru.familybudget.core.balance.shareBp
+import ru.familybudget.core.balance.reserveTab
+import ru.familybudget.core.balance.asReserveTransfer
+import ru.familybudget.core.model.Operation
+import ru.familybudget.core.model.CapitalBucket
 
 import ru.familybudget.core.exporting.ImportedTableRow
 
@@ -816,18 +820,41 @@ class BudgetRepository @Inject constructor(
         return saved
     }
 
-    suspend fun saveInvestmentWithdrawal(
-        id: String?,
-        amount: Long,
-        investmentAccountId: String,
-        targetAccountId: String,
-        memberId: String?,
-        date: LocalDate,
-        comment: String,
-        recordedAt: java.time.LocalDateTime,
-    ): String = db.withTransaction {
-        saveManual(id, OperationType.TRANSFER, amount, null, null, investmentAccountId,
-            targetAccountId, memberId, date, comment.ifBlank { "Вывод из резерва" }, recordedAt)
+    suspend fun reserveTransfer(original: Operation?, tab: OperationType, cash: String, reserve: String,
+        amount: Long, date: LocalDate, comment: String): String = db.withTransaction {
+        require(amount > 0 && cash != reserve && !date.isAfter(LocalDate.now()))
+        require(tab == OperationType.INCOME || tab == OperationType.EXPENSE)
+        val pair = listOf(cash, reserve).map { id ->
+            requireNotNull(dao.account(id)?.takeUnless { it.deleted || it.archived })
+        }
+        val index = pair.map { it.toDomain() }.associateBy { it.id }
+        require(index[cash]?.capitalBucket == CapitalBucket.CASH && index[reserve]?.capitalBucket == CapitalBucket.RESERVE)
+        val withdrawal = tab == OperationType.INCOME
+        val from = if (withdrawal) reserve else cash
+        val to = if (withdrawal) cash else reserve
+        if (original == null) {
+            return@withTransaction saveManual(null, OperationType.TRANSFER, amount, null, null, from, to, null, date, comment)
+        }
+        val current = requireNotNull(dao.operation(original.id))
+        require(!current.deleted && current.toDomain() == original && original.date == date)
+        if (original.type == OperationType.TRANSFER) {
+            require(original.source == OperationSource.MANUAL && original.plannedOccurrenceId == null &&
+                original.creditId == null && original.linkedOperationId == null)
+            val oldAccounts = listOfNotNull(dao.account(original.accountId), original.toAccountId?.let { dao.account(it) })
+            require(original.reserveTab(oldAccounts.map { it.toDomain() }.associateBy { it.id }) == tab)
+        }
+        val converted = original.asReserveTransfer(tab, cash, reserve, amount)
+        pair.filter { it.openingDate > date.toString() }.forEach {
+            val earlier = it.copy(openingDate = date.toString(), updatedAt = now())
+            dao.insertAccounts(listOf(earlier))
+            sync.pushAccount(earlier)
+        }
+        val updated = current.copy(type = converted.type.name, direction = null, categoryId = null,
+            accountId = converted.accountId, toAccountId = converted.toAccountId, amountKopecks = amount,
+            comment = comment, updatedAt = now())
+        dao.insertOperation(updated)
+        sync.pushOperation(updated)
+        updated.id
     }
 
     suspend fun moveOperationDate(id: String, date: LocalDate): Boolean = db.withTransaction {

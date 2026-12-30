@@ -70,3 +70,31 @@ fun List<Operation>.spending(purchases: Map<String, Operation>): Spending {
     }
     return Spending(ordinary, property)
 }
+
+// A reserve transfer is one ledger entry. Its cash side determines the history tab.
+fun Operation.reserveTab(accounts: Map<String, Account>): OperationType? {
+    if (type != OperationType.TRANSFER || status != OperationStatus.POSTED || linkedOperationId != null) return null
+    val from = accounts[accountId]?.capitalBucket
+    val to = accounts[toAccountId]?.capitalBucket
+    return when {
+        from == CapitalBucket.RESERVE && to == CapitalBucket.CASH -> OperationType.INCOME
+        from == CapitalBucket.CASH && to == CapitalBucket.RESERVE -> OperationType.EXPENSE
+        else -> null
+    }
+}
+
+fun Operation.canConvertReserve() = status == OperationStatus.POSTED && source == OperationSource.MANUAL &&
+    (type == OperationType.INCOME || type == OperationType.EXPENSE) && creditId == null &&
+    principalKopecks == null && !isPenalty && plannedOccurrenceId == null && linkedOperationId == null &&
+    toAccountId == null && categoryId != Taxonomy.CREDIT_INCOME && categoryId != Taxonomy.CREDIT_PAYMENT
+
+fun Operation.asReserveTransfer(tab: OperationType, cash: String, reserve: String, amount: Long): Operation {
+    require(tab == OperationType.INCOME || tab == OperationType.EXPENSE)
+    require(amount > 0 && cash != reserve)
+    if (type != OperationType.TRANSFER) {
+        require(canConvertReserve() && accountId == cash && type == tab && amountKopecks == amount)
+    }
+    return copy(type = OperationType.TRANSFER, categoryId = null, direction = null, amountKopecks = amount,
+        accountId = if (tab == OperationType.INCOME) reserve else cash,
+        toAccountId = if (tab == OperationType.INCOME) cash else reserve)
+}
