@@ -717,11 +717,6 @@ private fun AllCategoriesSheet(
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 24.dp)) {
             Text("Все статьи", color = palette.ink, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
             val cols = if (LocalDensity.current.fontScale > 1.4f) 2 else 4
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(palette.page)
-                .clickable(onClick = onReserve).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                CategoryIconBadge("safe", 5)
-                Text(reserveTitle(kind), color = palette.ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 10.dp))
-            }
             listOf("Группы" to groupedTiles, "Отдельные статьи" to singles).forEach { (title, items) ->
                 if (items.isNotEmpty() && groupedTiles.isNotEmpty()) {
                     Text(title, color = palette.muted, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
@@ -749,6 +744,11 @@ private fun AllCategoriesSheet(
                         repeat(cols - row.size) { Box(Modifier.weight(1f)) }
                     }
                 }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(14.dp)).background(palette.page)
+                .clickable(onClick = onReserve).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                CategoryIconBadge("safe", 5)
+                Text(reserveTitle(kind), color = palette.ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 10.dp))
             }
             if (kind == OperationType.EXPENSE) {
                 Text("Покупка имущества", color = palette.muted, fontWeight = FontWeight.SemiBold,
